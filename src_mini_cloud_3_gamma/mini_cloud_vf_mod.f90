@@ -55,11 +55,13 @@ module mini_cloud_vf_mod
     real(dp), allocatable, dimension(:) :: VMR_bg
     real(dp) :: N_c, rho_c, Z_c, sig2, lam, nu
     real(dp) :: m_c, r_c, m_c2, r_c2, r_n, m_seed
-    real(dp) :: vf_s, vf_e, fx, Rey, St, Ep, gam_fac, lgnu, lgnu1, lgnu2
+    real(dp) :: vf_s, vf_e, fx, Rey, St, Ep, gam_fac, lgnu, lgnu1, lgnu2, delta_rho
 
     real(dp) :: nu_n, Kn, Kn_m, Kn_m2, Kn_b, Kn_n
 
     real(dp), parameter :: A = 1.639_dp
+    real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-40_dp
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
@@ -102,13 +104,20 @@ module mini_cloud_vf_mod
     rho_c = q_1 * rho
     Z_c = q_2 * rho**2
 
+    if ((q_1 <= q_active) .or. &
+        (N_c <= N_c_min) .or. (rho_c <= rho_c_min)) then
+      v_f(:) = 0.0_dp
+      deallocate(d_g, LJ_g, molg_g, eta_g)
+      return
+    end if
+
     !! Calculate vf from final results of interaction
     !! Mean mass of particle
     m_c = rho_c/N_c
     m_c2 = Z_c/rho_c
 
     !! Calculate lambda and nu gamma distribution parameters
-    sig2 = max(Z_c/rho_c - (rho_c/N_c)**2,m_seed**2)
+    sig2 = max(Z_c/N_c - (rho_c/N_c)**2,m_seed**2)
     nu = max(m_c**2/sig2,0.01_dp)
     nu = min(nu,100.0_dp)
     lam = m_c/nu
@@ -140,12 +149,13 @@ module mini_cloud_vf_mod
       & exp(log_gamma(nu + 5.0_dp/3.0_dp) - lgnu2)
 
     !! Now find moment dependent settling velocities
-    St = (2.0_dp * grav * r_c**2 * (rho_d - rho))/(9.0_dp * eta) 
-    Ep = (sqrt(pi)*grav*rho_d*r_c)/(2.0_dp*cT*rho)
+    delta_rho = max(rho_d - rho, 0.0_dp)
+    St = (2.0_dp * grav * r_c**2 * delta_rho)/(9.0_dp * eta)
+    Ep = (sqrt(pi)*grav*delta_rho*r_c)/(2.0_dp*cT*rho)
 
     !! Zeroth moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*rho_d)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     gam_fac = (nu**(-2.0/3.0) * exp(log_gamma(nu + 2.0_dp/3.0_dp) - lgnu) & 
       & + A*Kn_b*nu**(-1.0/3.0) * exp(log_gamma(nu + 1.0_dp/3.0_dp) - lgnu))
     vf_s = St * gam_fac * Rey
@@ -163,7 +173,7 @@ module mini_cloud_vf_mod
 
     !! First moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*rho_d)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     gam_fac = (nu**(-2.0/3.0) * exp(log_gamma(nu + 5.0_dp/3.0_dp) - lgnu1) & 
       & + A*Kn_b*nu**(-1.0/3.0) * exp(log_gamma(nu + 4.0_dp/3.0_dp) - lgnu1))
     vf_s = St * gam_fac * Rey
@@ -181,7 +191,7 @@ module mini_cloud_vf_mod
 
     !! Second moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_c2**3*rho*rho_d)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_c2**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     gam_fac = (nu**(-2.0/3.0) * exp(log_gamma(nu + 8.0_dp/3.0_dp) - lgnu2) & 
       & + A*Kn_b*nu**(-1.0/3.0) * exp(log_gamma(nu + 7.0_dp/3.0_dp) - lgnu2))
     vf_s = St * gam_fac * Rey

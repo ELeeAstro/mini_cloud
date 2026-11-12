@@ -263,37 +263,37 @@ contains
 
     integer, intent(in) :: neq
     real(dp), intent(inout) :: time
-    real(dp), dimension(neq), intent(inout) :: y
-    real(dp), dimension(neq), intent(inout) :: f
+    real(dp), dimension(neq), intent(in) :: y
+    real(dp), dimension(neq), intent(out) :: f
 
     integer :: n
     real(dp) :: tot_k3s
+    real(dp), dimension(neq) :: y_eval
 
-    y(1:5+ipar-1) = y(1:5+ipar-1) * nd_atm
+    y_eval(:) = y(:)
+    y_eval(1:5+ipar-1) = y_eval(1:5+ipar-1) * nd_atm
 
-    !y(5:5+ipar-1) = max(y(5:5+ipar-1),1e-30_dp)
-    y(:) = max(y(:),1.0e-30_dp)
+    y_eval(:) = max(y_eval(:),1.0e-30_dp)
 
     do n = 1, ipar
-      y(5+ipar-1+n) = min(d_sp(n)%VMR0,y(5+ipar-1+n))
+      y_eval(5+ipar-1+n) = min(d_sp(n)%VMR0,y_eval(5+ipar-1+n))
     end do
 
     ! Rescale k3s again
-    tot_k3s = sum(y(5:5+ipar-1))
+    tot_k3s = sum(y_eval(5:5+ipar-1))
     if (tot_K3s < 1.0e-20_dp) then
-      y(5) = y(4)
-      y(6:5+ipar-1) = 1.0e-30_dp
+      y_eval(5) = y_eval(4)
+      y_eval(6:5+ipar-1) = 1.0e-30_dp
     else
-      y(5:5+ipar-1) = (y(5:5+ipar-1) / tot_k3s) * y(4)
+      y_eval(5:5+ipar-1) = (y_eval(5:5+ipar-1) / tot_k3s) * y_eval(4)
     end if
 
-    call calc_saturation(ipar, y(5+ipar:5+ipar+ipar-1))
-    call calc_nucleation(ipar, y(5+ipar:5+ipar+ipar-1))
-    call calc_chem(ipar, y(1:4), y(5:5+ipar-1), y(5+ipar:5+ipar+ipar-1))
-    call calc_seed_evap(ipar, y(1:4))
-    call form_RHS(ipar, y(1:4), f)
+    call calc_saturation(ipar, y_eval(5+ipar:5+ipar+ipar-1))
+    call calc_nucleation(ipar, y_eval(5+ipar:5+ipar+ipar-1))
+    call calc_chem(ipar, y_eval(1:4), y_eval(5:5+ipar-1), y_eval(5+ipar:5+ipar+ipar-1))
+    call calc_seed_evap(ipar, y_eval(1:4))
+    call form_RHS(ipar, y_eval(1:4), f)
 
-    y(1:5+ipar-1) = y(1:5+ipar-1)/nd_atm
     f(1:5+ipar-1) = f(1:5+ipar-1)/nd_atm
 
   end subroutine RHS_update

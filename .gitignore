@@ -47,3 +47,6 @@ __pycache__
 
 # Built Visual Studio Code Extensions
 *.vsix
+
+# Local engineering review notes
+/SETTLING_REMAINING_ISSUES.md

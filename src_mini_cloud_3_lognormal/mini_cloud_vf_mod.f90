@@ -54,12 +54,16 @@ module mini_cloud_vf_mod
     real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta, cT
     real(dp), allocatable, dimension(:) :: VMR_bg
     real(dp) :: N_c, rho_c, Z_c, lnsig2, lnsig, sig
-    real(dp) :: m_med, m_c, m_n, r_med, r_c, m_c2, r_c2, r_n, m_seed
-    real(dp) :: vf_s, vf_e, fx, Rey, St, Ep, exp_fac
+    real(dp) :: m_med, m_c, r_med, r_c, m_c2, r_c2, r_n, m_seed
+    real(dp) :: vf_s, vf_e, fx, Rey, St, Ep, exp_fac, delta_rho
 
     real(dp) :: Kn, Kn_m, Kn_m2, Kn_b, Kn_n
 
     real(dp), parameter :: A = 1.639_dp
+    real(dp), parameter :: N_c_min = 1.0e-20_dp      ! cm^-3   (only guards division by ~0; tracer floor gives N_c >~ 1e-15)
+    real(dp), parameter :: rho_c_min = 1.0e-40_dp    ! g cm^-3 (only guards division by ~0; tracer floor gives rho_c >~ 1e-39)
+    real(dp), parameter :: m_num_min = 1.0e-300_dp, r_num_min = 1.0e-30_dp
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
@@ -102,26 +106,32 @@ module mini_cloud_vf_mod
     rho_c = q_1 * rho
     Z_c = q_2 * rho**2
 
-    !! Calculate vf from final results of interaction
-    !! Mean mass of particle
-    m_c = rho_c/N_c
-    m_c2 = Z_c/rho_c
+    !! Cloud-free or inconsistent moments: no settling (same thresholds as mini_cloud_vf_num_mod)
+    if ((q_1 <= q_active) .or. &
+        (N_c <= N_c_min) .or. (rho_c <= rho_c_min)) then
+      v_f(:) = 0.0_dp
+      deallocate(d_g, LJ_g, molg_g, eta_g)
+      return
+    end if
+
+    !! N Z / M^2 >= 1 for any real distribution; floor Z so the width diagnostic stays defined
+    Z_c = max(Z_c, rho_c**2 / N_c)
 
     !! Calculate log(sigma_g)**2
     lnsig = sqrt(max(log((N_c*Z_c)/(rho_c**2)),0.0_dp))
     sig = max(exp(lnsig),1.01_dp)
-    sig = min(sig,3.0_dp)
+    sig = min(sig,27.0_dp)
 
     lnsig2 = log(sig)**2
 
     !! Mean mass of particle
     m_c = max(rho_c/N_c, m_seed)
-    m_med = max(m_c * exp(-0.5_dp * lnsig2),m_seed)
+    m_med = max(m_c * exp(-0.5_dp * lnsig2), m_num_min)
     m_c2 = max(Z_c/rho_c, m_seed)
 
     !! Mass weighted mean radii of particle
-    r_med = max(((3.0_dp*m_med)/(4.0_dp*pi*rho_d))**(third), r_seed)
-    r_n =  max(r_med * exp(1.0_dp/18.0_dp * lnsig2), r_seed)
+    r_med = max(((3.0_dp*m_med)/(4.0_dp*pi*rho_d))**(third), r_num_min)
+    r_n = max(r_med * exp(1.0_dp/18.0_dp * lnsig2), r_num_min)
     r_c = max(((3.0_dp*m_c)/(4.0_dp*pi*rho_d))**(third), r_seed)
     r_c2 = max(((3.0_dp*m_c2)/(4.0_dp*pi*rho_d))**(third), r_seed)
 
@@ -136,12 +146,13 @@ module mini_cloud_vf_mod
     Kn_m2 = Kn * exp(-11.0_dp/18.0_dp * lnsig2)
 
     !! Now find moment dependent settling velocities
-    St = (2.0_dp * grav * r_med**2 * (rho_d - rho))/(9.0_dp * eta) 
-    Ep = (sqrt(pi)*grav*rho_d*r_med)/(2.0_dp*cT*rho)
+    delta_rho = max(rho_d - rho, 0.0_dp)
+    St = (2.0_dp * grav * r_med**2 * delta_rho)/(9.0_dp * eta)
+    Ep = (sqrt(pi)*grav*delta_rho*r_med)/(2.0_dp*cT*rho)
 
     !! Zeroth moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*rho_d)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     exp_fac = exp(2.0_dp/9.0_dp * lnsig2) + A*Kn_b*exp(1.0_dp/18.0_dp * lnsig2)
     vf_s = St * exp_fac * Rey
 
@@ -157,7 +168,7 @@ module mini_cloud_vf_mod
 
     !! First moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*rho_d)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     exp_fac = exp(8.0_dp/9.0_dp * lnsig2) + A*Kn_b*exp(7.0_dp/18.0_dp * lnsig2)
     vf_s = St * exp_fac * Rey
 
@@ -173,7 +184,7 @@ module mini_cloud_vf_mod
 
     !! Second moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_c2**3*rho*rho_d)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_c2**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     exp_fac = exp(14.0_dp/9.0_dp * lnsig2) + A*Kn_b*exp(13.0_dp/18.0_dp * lnsig2)
     vf_s = St * exp_fac * Rey
 

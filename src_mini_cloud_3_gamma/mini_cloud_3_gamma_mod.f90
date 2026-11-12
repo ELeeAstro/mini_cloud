@@ -32,10 +32,16 @@ module mini_cloud_3_gamma_mod
   real(dp) :: rho_d, mol_w_sp
   real(dp) :: r0, V0, m0, d0 ! Unit mass and volume
   real(dp), parameter :: r_seed = 1e-7_dp
-  real(dp) :: V_seed, m_seed
+  real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
+  real(dp) :: m_seed
   real(dp) :: alp = 1.0_dp
 
   real(dp) :: mfp, eta, nu_kin, cT
+
+  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, Rd, Rd_v)
+  !$omp threadprivate(p_vap, vth, sig, D)
+  !$omp threadprivate(r0, V0, m0, d0, m_seed)
+  !$omp threadprivate(mfp, eta, nu_kin, cT)
 
   !! Diameter, LJ potential and molecular weight for background gases
   real(dp), parameter :: d_OH = 3.06e-8_dp, LJ_OH = 100.0_dp * kb, molg_OH = 17.00734_dp  ! estimate
@@ -141,7 +147,6 @@ module mini_cloud_3_gamma_mod
     m0 = mol_w_sp * amu
     V0 = m0 / rho_d
     r0 = ((3.0_dp*V0)/(4.0_dp*pi))**(third)
-    V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
     m_seed = V_seed * rho_d
     d0 = 2.0_dp * r0
 
@@ -240,8 +245,8 @@ module mini_cloud_3_gamma_mod
 
     integer, intent(in) :: n_eq
     real(dp), intent(inout) :: time
-    real(dp), dimension(n_eq), intent(inout) :: y
-    real(dp), dimension(n_eq), intent(inout) :: f
+    real(dp), dimension(n_eq), intent(in) :: y
+    real(dp), dimension(n_eq), intent(out) :: f
 
     real(dp) :: f_cond1, f_cond2
     real(dp) :: f_nuc_hom, f_seed_evap
@@ -254,6 +259,7 @@ module mini_cloud_3_gamma_mod
     real(dp) :: sig2, lam, nu, Kn, Kn_m, Kn_m2, Kn_b, Kn_n
 
     real(dp) :: gi_m1_3, x_seed
+    real(dp), dimension(n_eq) :: y_eval
 
     real(dp), parameter :: A = 1.639_dp
 
@@ -262,13 +268,13 @@ module mini_cloud_3_gamma_mod
     !! Basically, you solve for the RHS of the ODE for each moment
 
     !! Limit y values
-    y(:) = max(y(:),1e-30_dp)
+    y_eval(:) = max(y(:),1e-30_dp)
 
     !! Convert y to real physical numbers to calculate f
-    N_c = y(1)*nd_atm ! Convert to real number density
-    rho_c = y(2)*rho   ! Convert to real mass density
-    Z_c = y(3)*rho**2   ! Convert to real mass density
-    rho_v = y(4)*rho   ! Convert to real mass density
+    N_c = y_eval(1)*nd_atm ! Convert to real number density
+    rho_c = y_eval(2)*rho   ! Convert to real mass density
+    Z_c = y_eval(3)*rho**2   ! Convert to real mass density
+    rho_v = y_eval(4)*rho   ! Convert to real mass density
 
     !! Find the true vapour VMR
     p_v = rho_v * Rd_v * T     !! Pressure of vapour

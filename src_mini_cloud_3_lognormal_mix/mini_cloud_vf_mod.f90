@@ -54,17 +54,21 @@ module mini_cloud_vf_mod
 
     real(dp), dimension(:), intent(out) :: v_f
 
-    integer :: n_bg, j
+    integer :: n_bg
     real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta, cT
     real(dp), allocatable, dimension(:) :: VMR_bg
     real(dp) :: N_c, lnsig, lnsig2, sig_g, Z_c_t
     real(dp) :: m_med, m_c, m_c2, r_med, r_c, r_c2, r_n, m_seed, rho_c_t, rho_d_m
-    real(dp) :: vf_s, vf_e, fx, Rey, St, Ep, exp_fac
+    real(dp) :: vf_s, vf_e, fx, Rey, St, Ep, exp_fac, delta_rho
     real(dp), dimension(ndust) :: rho_c
 
     real(dp) :: Kn, Kn_m, Kn_m2, Kn_b, Kn_n
 
     real(dp), parameter :: A = 1.639_dp
+    real(dp), parameter :: N_c_min = 1.0e-20_dp      ! cm^-3   (only guards division by ~0; tracer floor gives N_c >~ 1e-15)
+    real(dp), parameter :: rho_c_min = 1.0e-40_dp    ! g cm^-3 (only guards division by ~0; tracer floor gives rho_c >~ 1e-39)
+    real(dp), parameter :: m_num_min = 1.0e-300_dp, r_num_min = 1.0e-30_dp
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
@@ -102,6 +106,17 @@ module mini_cloud_vf_mod
     rho_c_t = sum(rho_c(:))
     Z_c_t = q_2 * rho**2
 
+    !! Cloud-free or inconsistent moments: no settling (same thresholds as mini_cloud_vf_num_mod)
+    if ((sum(q_1(:)) <= q_active) .or. &
+        (N_c <= N_c_min) .or. (rho_c_t <= rho_c_min)) then
+      v_f(:) = 0.0_dp
+      deallocate(d_g, LJ_g, molg_g, eta_g, VMR_bg)
+      return
+    end if
+
+    !! N Z / M^2 >= 1 for any real distribution; floor Z so the width diagnostic stays defined
+    Z_c_t = max(Z_c_t, rho_c_t**2 / N_c)
+
     !! Mean mass and mass^2-weighted mean mass
     m_c  = max(rho_c_t/N_c, m_seed)
     m_c2 = max(Z_c_t/rho_c_t, m_seed)
@@ -116,13 +131,13 @@ module mini_cloud_vf_mod
     !! Lognormal distribution parameters from total moments
     lnsig = sqrt(max(log((N_c * Z_c_t) / rho_c_t**2), 0.0_dp))
     sig_g = max(exp(lnsig), 1.01_dp)
-    sig_g = min(sig_g, 3.0_dp)
+    sig_g = min(sig_g, 27.0_dp)
     lnsig2 = log(sig_g)**2
 
     !! Median mass and radii
-    m_med = max(m_c * exp(-0.5_dp * lnsig2), m_seed)
-    r_med = max(((3.0_dp*m_med)/(4.0_dp*pi*rho_d_m))**(third), r_seed)
-    r_n   = max(r_med * exp(1.0_dp/18.0_dp * lnsig2), r_seed)
+    m_med = max(m_c * exp(-0.5_dp * lnsig2), m_num_min)
+    r_med = max(((3.0_dp*m_med)/(4.0_dp*pi*rho_d_m))**(third), r_num_min)
+    r_n   = max(r_med * exp(1.0_dp/18.0_dp * lnsig2), r_num_min)
     r_c   = max(((3.0_dp*m_c  )/(4.0_dp*pi*rho_d_m))**(third), r_seed)
     r_c2  = max(((3.0_dp*m_c2 )/(4.0_dp*pi*rho_d_m))**(third), r_seed)
 
@@ -136,11 +151,12 @@ module mini_cloud_vf_mod
     Kn_m2 = Kn * exp(-11.0_dp/18.0_dp * lnsig2)
 
     !! Stokes and Epstein velocity scale factors (use median radius and rho_d_m)
-    St = (2.0_dp * grav * r_med**2 * (rho_d_m - rho))/(9.0_dp * eta)
-    Ep = (sqrt(pi)*grav*rho_d_m*r_med)/(2.0_dp*cT*rho)
+    delta_rho = max(rho_d_m - rho, 0.0_dp)
+    St = (2.0_dp * grav * r_med**2 * delta_rho)/(9.0_dp * eta)
+    Ep = (sqrt(pi)*grav*delta_rho*r_med)/(2.0_dp*cT*rho)
 
     !! Zeroth moment (q_0 — number density)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*rho_d_m)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     exp_fac = exp(2.0_dp/9.0_dp * lnsig2) + A*Kn_b*exp(1.0_dp/18.0_dp * lnsig2)
     vf_s = St * exp_fac * Rey
     exp_fac = exp(1.0_dp/18.0_dp * lnsig2)
@@ -149,7 +165,7 @@ module mini_cloud_vf_mod
     v_f(1) = max(fx*vf_s + (1.0_dp - fx)*vf_e, 1e-30_dp)
 
     !! First moment (q_1)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*rho_d_m)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     exp_fac = exp(8.0_dp/9.0_dp * lnsig2) + A*Kn_b*exp(7.0_dp/18.0_dp * lnsig2)
     vf_s = St * exp_fac * Rey
     exp_fac = exp(7.0_dp/18.0_dp * lnsig2)
@@ -158,7 +174,7 @@ module mini_cloud_vf_mod
     v_f(2) = max(fx*vf_s + (1.0_dp - fx)*vf_e, 1e-30_dp)
 
     !! Second moment (q_2)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_c2**3*rho*rho_d_m)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_c2**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     exp_fac = exp(14.0_dp/9.0_dp * lnsig2) + A*Kn_b*exp(13.0_dp/18.0_dp * lnsig2)
     vf_s = St * exp_fac * Rey
     exp_fac = exp(13.0_dp/18.0_dp * lnsig2)

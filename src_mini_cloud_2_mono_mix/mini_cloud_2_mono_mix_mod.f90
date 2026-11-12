@@ -337,7 +337,7 @@ module mini_cloud_2_mono_mix_mod
     Kn = mfp_a/r_c
     
     !! Cunningham slip factor (Jung et al. 2012)
-    beta = 1.0_dp + Kn*(1.165_dp + 0.480_dp * exp(-0.101_dp/Kn))
+    beta = 1.0_dp + Kn*(1.165_dp + 0.480_dp * exp(-1.001_dp/Kn))
 
     !! Settling velocity (Stokes regime)
     vf_s = (2.0_dp * beta * grav * r_c**2 * (rho_d_m - rho))/(9.0_dp * eta_a) & 

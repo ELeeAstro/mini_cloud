@@ -242,25 +242,26 @@ module mini_cloud_2_mono_mod
 
     integer, intent(in) :: n_eq
     real(dp), intent(inout) :: time
-    real(dp), dimension(n_eq), intent(inout) :: y
-    real(dp), dimension(n_eq), intent(inout) :: f
+    real(dp), dimension(n_eq), intent(in) :: y
+    real(dp), dimension(n_eq), intent(out) :: f
 
     real(dp) :: f_nuc_hom, f_cond, f_seed_evap
     real(dp) :: f_coal, f_coag
     real(dp) :: m_c, r_c, Kn, beta, sat, vf_s, vf_e, vf, Kn_b
     real(dp) :: p_v, n_v, fx, N_c, rho_c, rho_v
+    real(dp), dimension(n_eq) :: y_eval
 
     !! In this routine, you calculate the instantaneous new fluxes (f) for each moment
     !! The current values of each moment (y) are typically kept constant
     !! Basically, you solve for the RHS of the ODE for each moment
 
     !! Limit y values
-    y(:) = max(y(:),1e-30_dp)
+    y_eval(:) = max(y(:),1e-30_dp)
 
     !! Convert y to real physical numbers to calculate f
-    N_c = y(1)*nd_atm ! Convert to real number density
-    rho_c = y(2)*rho   ! Convert to real mass density
-    rho_v = y(3)*rho   ! Convert to real mass density
+    N_c = y_eval(1)*nd_atm ! Convert to real number density
+    rho_c = y_eval(2)*rho   ! Convert to real mass density
+    rho_v = y_eval(3)*rho   ! Convert to real mass density
 
     !! Find the true vapour VMR
     p_v = rho_v * Rd_v * T     !! Pressure of vapour
@@ -277,7 +278,7 @@ module mini_cloud_2_mono_mod
     Kn_b = min(Kn, 100.0_dp)
     
     !! Cunningham slip factor (Jung et al. 2012)
-    beta = 1.0_dp + Kn_b*(1.165_dp + 0.480_dp * exp(-0.101_dp/Kn_b))
+    beta = 1.0_dp + Kn_b*(1.165_dp + 0.480_dp * exp(-1.001_dp/Kn_b))
 
     !! Settling velocity (Stokes regime)
     vf_s = (2.0_dp * beta * grav * r_c**2 * (rho_d - rho))/(9.0_dp * eta) & 

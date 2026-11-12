@@ -53,7 +53,9 @@ module mini_cloud_vf_mod
     integer :: n_bg
     real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta, cT
     real(dp), allocatable, dimension(:) :: VMR_bg
-    real(dp) :: N_c, rho_c, m_c, r_c, Kn, Kn_b, beta, vf_s, vf_e, fx, m_seed
+    real(dp) :: N_c, rho_c, m_c, r_c, Kn, Kn_b, beta, vf_s, vf_e, fx, m_seed, delta_rho
+    real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-40_dp
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
@@ -98,6 +100,13 @@ module mini_cloud_vf_mod
     N_c = q_0*nd_atm
     rho_c = q_1*rho
 
+    if ((q_1 <= q_active) .or. &
+        (N_c <= N_c_min) .or. (rho_c <= rho_c_min)) then
+      v_f = 0.0_dp
+      deallocate(d_g, LJ_g, molg_g, eta_g)
+      return
+    end if
+
     !! Mean mass of particle
     m_c = max(rho_c/N_c, m_seed)
 
@@ -110,15 +119,17 @@ module mini_cloud_vf_mod
     Kn_b = min(Kn, 100.0_dp) ! Avoid large Kn numbers where beta is invalid
 
     !! Cunningham slip factor (Jung et al. 2012)
-    beta = 1.0_dp + Kn_b*(1.165_dp + 0.480_dp * exp(-0.101_dp/Kn_b))
+    beta = 1.0_dp + Kn_b*(1.165_dp + 0.480_dp * exp(-1.001_dp/Kn_b))
+
+    delta_rho = max(rho_d - rho, 0.0_dp)
 
     !! Settling velocity (Stokes regime)
-    vf_s = (2.0_dp * beta * grav * r_c**2 * (rho_d - rho))/(9.0_dp * eta) & 
+    vf_s = (2.0_dp * beta * grav * r_c**2 * delta_rho)/(9.0_dp * eta) &
      & * (1.0_dp &
-     & + ((0.45_dp*grav*r_c**3*rho*rho_d)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+     & + ((0.45_dp*grav*r_c**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
 
     !! Settling velocity (Epstein regime)
-    vf_e = (sqrt(pi)*grav*rho_d*r_c)/(2.0_dp*cT*rho)
+    vf_e = (sqrt(pi)*grav*delta_rho*r_c)/(2.0_dp*cT*rho)
 
     !! tanh interpolation function
     fx = 0.5_dp * (1.0_dp - tanh(2.0_dp*log10(Kn)))

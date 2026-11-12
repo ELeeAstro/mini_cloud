@@ -31,10 +31,16 @@ module mini_cloud_DMC_mod
   real(dp) :: rho_d, mol_w_sp
   real(dp) :: r0, V0, m0, d0 ! Unit mass and volume
   real(dp), parameter :: r_seed = 1e-7_dp
-  real(dp) :: V_seed, m_seed
+  real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
+  real(dp) :: m_seed
   real(dp) :: alp = 1.0_dp
 
   real(dp) :: mfp, eta, nu, cT
+
+  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, Rd)
+  !$omp threadprivate(p_vap, vth, sig, D)
+  !$omp threadprivate(r0, V0, m0, d0, m_seed)
+  !$omp threadprivate(mfp, eta, nu, cT)
 
   !! Diameter, LJ potential and molecular weight for background gases
   real(dp), parameter :: d_OH = 3.06e-8_dp, LJ_OH = 100.0_dp * kb, molg_OH = 17.00734_dp  ! estimate
@@ -136,7 +142,6 @@ module mini_cloud_DMC_mod
     m0 = mol_w_sp * amu
     V0 = m0 / rho_d
     r0 = ((3.0_dp*V0)/(4.0_dp*pi))**(third)
-    V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
     m_seed = V_seed * rho_d
     d0 = 2.0_dp * r0
 
@@ -239,8 +244,8 @@ module mini_cloud_DMC_mod
 
     integer, intent(in) :: n_eq
     real(dp), intent(inout) :: time
-    real(dp), dimension(n_eq), intent(inout) :: y
-    real(dp), dimension(n_eq), intent(inout) :: f
+    real(dp), dimension(n_eq), intent(in) :: y
+    real(dp), dimension(n_eq), intent(out) :: f
 
     real(dp) :: f_cond1, f_cond2
     real(dp) :: f_nuc_hom, f_seed_evap
@@ -251,32 +256,33 @@ module mini_cloud_DMC_mod
 
     real(dp) :: lnsig2, lnsig, sig
     real(dp) ::  Kn, Kn_m, Kn_m2, Kn_n, Kn_b
+    real(dp), dimension(n_eq) :: y_eval
 
     !! In this routine, you calculate the instantaneous new fluxes (f) for each moment
     !! The current values of each moment (y) are typically kept constant
     !! Basically, you solve for the RHS of the ODE for each moment
 
     !! Limit y values
-    y(:) = max(y(:),1e-30_dp)
+    y_eval(:) = max(y(:),1e-30_dp)
 
     !! Convert y to real physical numbers to calculate f
-    y(1) = y(1)*nd_atm ! Convert to real number density
+    y_eval(1) = y_eval(1)*nd_atm ! Convert to real number density
 
     !! Find the true vapour VMR
-    p_v = y(4) * Rd * T     !! Pressure of vapour
+    p_v = y_eval(4) * Rd * T     !! Pressure of vapour
     n_v = p_v/(kb*T)        !! Number density of vapour
 
     !! Find supersaturation ratio
     sat = p_v/p_vap
 
     !! Calculate condensation rate
-    call calc_cond(n_eq, y, )
+    call calc_cond(n_eq, y_eval, )
 
     !! Calculate homogenous nucleation rate
-    call calc_hom_nuc(n_eq, y, sat, n_v, f_nuc_hom)
+    call calc_hom_nuc(n_eq, y_eval, sat, n_v, f_nuc_hom)
 
     !! Calculate seed particle evaporation rate
-    call calc_seed_evap(n_eq, y, m_c, f_cond1, f_seed_evap)
+    call calc_seed_evap(n_eq, y_eval, m_c, f_cond1, f_seed_evap)
 
     !! Calculate final net flux rate for each moment and vapour
     f(1) =
@@ -284,12 +290,6 @@ module mini_cloud_DMC_mod
     !! Convert f to ratios
     f(1) = f(1)/nd_atm
       
-    !! Convert y back to ratios
-    y(1) = y(1)/nd_atm
-    y(2) = y(2)/rho
-    y(3) = y(3)/rho**2
-    y(4) = y(4)/rho
-
   end subroutine RHS_mom
 
   !! Condensation and evaporation

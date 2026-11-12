@@ -1,6 +1,6 @@
 program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
-  use mini_cloud_3_lognormal_mod, only : mini_cloud_3_lognormal, rho_d, mol_w_sp
+  use mini_cloud_3_lognormal_mod, only : mini_cloud_3_lognormal, rho_d, mol_w_sp, reproject_q2
   use mini_cloud_vf_mod, only : mini_cloud_vf
   use mini_cloud_opac_mie_mod, only : opac_mie
   use vert_diff_exp_mod, only : vert_diff_exp
@@ -308,6 +308,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,2)
         q_1(:) = q(:,3)
         q_2(:) = q(:,4)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -327,6 +331,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,2)
         q_1(:) = q(:,3)
         q_2(:) = q(:,4)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -352,6 +360,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,2)
         q_1(:) = q(:,3)
         q_2(:) = q(:,4)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i))
+        end do
 
         !! Mean mass of particle [g]
         m_c(:) = max((q_1(:)*rho)/(q_0(:)*nd_atm),m_seed)

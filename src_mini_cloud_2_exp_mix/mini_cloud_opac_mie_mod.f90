@@ -22,7 +22,7 @@ module mini_cloud_opac_mie_mod
 
   end type nk_table  
 
-  character(len=50) :: p_2_nk
+  character(len=*), parameter :: p_2_nk = 'nk_tables/'
 
   type(nk_table), allocatable, dimension(:)  :: nk
   !$omp threadprivate (nk)
@@ -58,7 +58,6 @@ contains
 
     !! Read nk-table for each species
     if (first_call .eqv. .True.) then
-      p_2_nk = 'nk_tables/'
       call read_nk_tables(n_dust, sp, n_wl, wl)
       first_call = .False.
     end if

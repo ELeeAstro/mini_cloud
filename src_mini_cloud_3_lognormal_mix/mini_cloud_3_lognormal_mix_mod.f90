@@ -74,7 +74,15 @@ module mini_cloud_3_lognormal_mix_mod
 
   !$omp threadprivate(d_g, LJ_g, molg_g, eta_g)
 
-  public :: mini_cloud_3_lognormal_mix, RHS_mom, jac_dum
+
+  !! Bounds on the mass-space lognormal width sigma_m (radius-space sigma_r = sigma_m**(1/3)).
+  !! Used for the rates in RHS_mom and by reproject_q2; mini_cloud_vf*_mod use the same values.
+  real(dp), parameter, public :: sig_m_min = 1.01_dp    ! sigma_r ~ 1.0033
+  real(dp), parameter, public :: sig_m_max = 27.0_dp    ! sigma_r = 3
+  real(dp), parameter :: lnsig2_min = log(sig_m_min)**2
+  real(dp), parameter :: lnsig2_max = log(sig_m_max)**2
+
+  public :: mini_cloud_3_lognormal_mix, RHS_mom, jac_dum, reproject_q2
   private :: calc_coal, calc_coag, calc_cond, calc_hom_nuc, calc_seed_evap, &
     & p_vap_sp, sig_sp, l_heat_sp, eta_a_mix, kappa_a_mix, cloud_sp
 
@@ -216,6 +224,8 @@ module mini_cloud_3_lognormal_mix_mod
     q_2 = y(i_q2)
     q_v(:) = y(i_qv_s:i_qv_e)
 
+    call reproject_q2(q_0, q_1(:), q_2, nd_atm)
+
     Q_latent = sum(cld(:)%lh * (q_1_old(:) - q_1(:)))
     dTdt = -Q_latent/(cp*t_end)
 
@@ -223,28 +233,55 @@ module mini_cloud_3_lognormal_mix_mod
 
   end subroutine mini_cloud_3_lognormal_mix
 
+  subroutine reproject_q2(q_0, q_1, q_2, nd_atm_in)
+    !! Keep the stored second moment consistent with the sigma_m bounds used for the rates.
+    !! ln^2 sigma_m = ln(N Z / M^2) = ln(q_0 q_2 n_atm / q_1^2). Inside [lnsig2_min, lnsig2_max] q_2 is
+    !! left untouched (it floats freely and sets sigma); outside, q_2 is reset so sigma_m sits on the
+    !! bound. q_0 (number) and q_1 (mass) are never changed. N Z / M^2 < 1 is unrealisable for any
+    !! distribution (negative variance) and is lifted to the lower bound. Call after the microphysics
+    !! solve and after vertical transport. Cloud-free layers (tracers at the 1e-30 floor) are skipped.
+    implicit none
+    real(dp), intent(in) :: q_0, nd_atm_in
+    real(dp), dimension(:), intent(in) :: q_1
+    real(dp), intent(inout) :: q_2
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
+    real(dp) :: q1t, lnsig2
+
+    q1t = sum(q_1(:))
+    if ((q_0 <= 0.0_dp) .or. (q1t <= q_active)) return   ! active = condensed mass present; q_0 may sit at the floor
+
+    lnsig2 = log(max(q_0 * max(q_2, 1.0e-300_dp) * nd_atm_in / q1t**2, 1.0e-300_dp))
+    if (lnsig2 > lnsig2_max) then
+      q_2 = q1t**2 * exp(lnsig2_max) / (q_0 * nd_atm_in)
+    else if (lnsig2 < lnsig2_min) then
+      q_2 = q1t**2 * exp(lnsig2_min) / (q_0 * nd_atm_in)
+    end if
+
+  end subroutine reproject_q2
+
   subroutine RHS_mom(n_eq, time, y, f)
     implicit none
 
     integer, intent(in) :: n_eq
     real(dp), intent(inout) :: time
-    real(dp), dimension(n_eq), intent(inout) :: y
-    real(dp), dimension(n_eq), intent(inout) :: f
+    real(dp), dimension(n_eq), intent(in) :: y
+    real(dp), dimension(n_eq), intent(out) :: f
 
     integer :: j
     integer :: i_q0, i_q1_s, i_q1_e, i_q2, i_qv_s, i_qv_e
 
     real(dp) :: f_coag0, f_coag2, f_coal0, f_coal2
-    real(dp) :: m_c, m_med, m_n, r_c, r_med, r_n
+    real(dp) :: m_c, m_med, r_c, r_med, r_n
     real(dp) :: beta, vf_s, vf_e, vf, fx
     real(dp) :: N_c, rho_c_t, rho_d_m, Z_c_t, x_seed
-    real(dp) :: lnsig, lnsig2, sig_g
+    real(dp) :: lnsig2
     real(dp) :: Kn, Kn_b, Kn_n, Kn_m, Kn_m2
     real(dp) :: vol_sum, J_seed, dZ_nuc, dZ_cond, dZ_coll
 
     real(dp), dimension(ndust) :: rho_c, rho_v, V_mix
     real(dp), dimension(ndust) :: p_v, n_v
     real(dp), dimension(ndust) :: f_nuc_hom, f_cond1, f_cond2, f_seed_evap
+    real(dp), dimension(n_eq) :: yl
 
     i_q0   = 1
     i_q1_s = 2
@@ -253,13 +290,15 @@ module mini_cloud_3_lognormal_mix_mod
     i_qv_s = 3 + ndust
     i_qv_e = 2 + 2*ndust
 
-    y(:) = max(y(:),1e-30_dp)
+    !! Floored local copy: DLSODE's y must not be modified here (it is the solver's trial state,
+    !! also used for the finite-difference Jacobian, mf = 22).
+    yl(:) = max(y(:),1e-30_dp)
     f(:) = 0.0_dp
 
-    N_c      = y(i_q0)*nd_atm
-    rho_c(:) = y(i_q1_s:i_q1_e)*rho
-    Z_c_t    = y(i_q2)*rho**2
-    rho_v(:) = y(i_qv_s:i_qv_e)*rho
+    N_c      = yl(i_q0)*nd_atm
+    rho_c(:) = yl(i_q1_s:i_q1_e)*rho
+    Z_c_t    = yl(i_q2)*rho**2
+    rho_v(:) = yl(i_qv_s:i_qv_e)*rho
 
     p_v(:) = rho_v(:) * cld(:)%Rd_v * T
     n_v(:) = p_v(:)/(kb*T)
@@ -281,16 +320,13 @@ module mini_cloud_3_lognormal_mix_mod
     end if
 
     ! Lognormal sigma_g from the total mixed-particle mass moments.
-    lnsig = sqrt(max(log((N_c*Z_c_t)/(rho_c_t**2)),0.0_dp))
-    sig_g = max(exp(lnsig),1.01_dp)
-    sig_g = min(sig_g,3.0_dp)
-    lnsig2 = log(sig_g)**2
+    lnsig2 = min(max(log((N_c*Z_c_t)/(rho_c_t**2)), lnsig2_min), lnsig2_max)
 
     m_med = max(m_c * exp(-0.5_dp * lnsig2), x_seed)
-    m_n   = max(m_med * exp(0.5_dp * lnsig2), x_seed)
 
     r_med = max(((3.0_dp*m_med)/(4.0_dp*pi*rho_d_m))**(third), r_seed)
-    r_n   = max(((3.0_dp*m_n)  /(4.0_dp*pi*rho_d_m))**(third), r_seed)
+    !! Number-mean radius <r> = r_med exp(ln^2 sigma_r / 2) = r_med exp(ln^2 sigma_m / 18)
+    r_n   = max(r_med * exp(lnsig2/18.0_dp), r_seed)
     r_c   = max(((3.0_dp*m_c)  /(4.0_dp*pi*rho_d_m))**(third), r_seed)
 
     Kn = mfp_a/r_med
@@ -370,19 +406,22 @@ module mini_cloud_3_lognormal_mix_mod
 
     integer :: j
     real(dp) :: dmdt_low1, dmdt_high1, dmdt_low2, dmdt_high2
-    real(dp) :: c_facl1, c_facg1
+    real(dp) :: low_coeff, high_coeff, driving
     real(dp) :: Knd_m, Knd_m2, fx_m, fx_m2, Kn_crit_m, Kn_crit_m2
 
     do j = 1, ndust
 
-      c_facl1 = 4.0_dp * pi * r_med * cld(j)%D * cld(j)%m0 * n_v(j) * (1.0_dp - 1.0_dp/cld(j)%sat)
-      dmdt_low1 = c_facl1 * exp(1.0_dp/18.0_dp * lnsig2)
-      dmdt_low2 = c_facl1 * exp(7.0_dp/18.0_dp * lnsig2)
+      !! Rate coefficients with the common driving factor n_v (1 - 1/S) removed. The regime switch
+      !! (Kn_crit) depends only on these, so it stays finite at S = 1 and for V_mix = 0.
+      low_coeff  = 4.0_dp * pi * r_med * cld(j)%D * cld(j)%m0
+      high_coeff = 4.0_dp * pi * r_med**2 * cld(j)%vth * cld(j)%m0 * cld(j)%alp_c
+      driving = n_v(j) * (1.0_dp - 1.0_dp/cld(j)%sat)
 
-      c_facg1 = 4.0_dp * pi * r_med**2 * cld(j)%vth * cld(j)%m0 * n_v(j) * cld(j)%alp_c * &
-        & (1.0_dp - 1.0_dp/cld(j)%sat)
-      dmdt_high1 = c_facg1 * exp(2.0_dp/9.0_dp * lnsig2)
-      dmdt_high2 = c_facg1 * exp(8.0_dp/9.0_dp * lnsig2)
+      dmdt_low1 = low_coeff * driving * exp(1.0_dp/18.0_dp * lnsig2)
+      dmdt_low2 = low_coeff * driving * exp(7.0_dp/18.0_dp * lnsig2)
+
+      dmdt_high1 = high_coeff * driving * exp(2.0_dp/9.0_dp * lnsig2)
+      dmdt_high2 = high_coeff * driving * exp(8.0_dp/9.0_dp * lnsig2)
 
       if (cld(j)%sat < 1.0_dp) then
         dmdt_high1 = dmdt_high1 * V_mix(j)
@@ -391,8 +430,8 @@ module mini_cloud_3_lognormal_mix_mod
         dmdt_low2  = dmdt_low2  * V_mix(j)
       end if
 
-      Kn_crit_m  = Kn * (dmdt_high1/dmdt_low1)
-      Kn_crit_m2 = Kn * (dmdt_high2/dmdt_low2)
+      Kn_crit_m  = Kn * (high_coeff/low_coeff) * exp((2.0_dp/9.0_dp - 1.0_dp/18.0_dp) * lnsig2)
+      Kn_crit_m2 = Kn * (high_coeff/low_coeff) * exp((8.0_dp/9.0_dp - 7.0_dp/18.0_dp) * lnsig2)
 
       Knd_m  = Kn_m  / Kn_crit_m
       Knd_m2 = Kn_m2 / Kn_crit_m2

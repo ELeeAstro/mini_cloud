@@ -31,10 +31,16 @@ module mini_cloud_3_lognormal_mod
   real(dp) :: rho_d, mol_w_sp
   real(dp) :: r0, V0, m0, d0 ! Unit mass and volume
   real(dp), parameter :: r_seed = 1e-7_dp
-  real(dp) :: V_seed, m_seed
+  real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
+  real(dp) :: m_seed
   real(dp) :: alp = 1.0_dp
 
   real(dp) :: mfp, eta, nu, cT
+
+  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, Rd, Rd_v)
+  !$omp threadprivate(p_vap, vth, sig, D)
+  !$omp threadprivate(r0, V0, m0, d0, m_seed)
+  !$omp threadprivate(mfp, eta, nu, cT)
 
   !! Diameter, LJ potential and molecular weight for background gases
   real(dp), parameter :: d_OH = 3.06e-8_dp, LJ_OH = 100.0_dp * kb, molg_OH = 17.00734_dp  ! estimate
@@ -56,7 +62,15 @@ module mini_cloud_3_lognormal_mod
 
   !$omp threadprivate(d_g, LJ_g, molg_g, eta_g)
 
-  public :: mini_cloud_3_lognormal, RHS_mom, jac_dum
+
+  !! Bounds on the mass-space lognormal width sigma_m (radius-space sigma_r = sigma_m**(1/3)).
+  !! Used for the rates in RHS_mom and by reproject_q2; mini_cloud_vf*_mod use the same values.
+  real(dp), parameter, public :: sig_m_min = 1.01_dp    ! sigma_r ~ 1.0033
+  real(dp), parameter, public :: sig_m_max = 27.0_dp    ! sigma_r = 3
+  real(dp), parameter :: lnsig2_min = log(sig_m_min)**2
+  real(dp), parameter :: lnsig2_max = log(sig_m_max)**2
+
+  public :: mini_cloud_3_lognormal, RHS_mom, jac_dum, reproject_q2
   private :: calc_coal, calc_coag, calc_cond, calc_hom_nuc, calc_seed_evap, &
     & p_vap_sp, surface_tension, eta_construct
 
@@ -140,7 +154,6 @@ module mini_cloud_3_lognormal_mod
     m0 = mol_w_sp * amu
     V0 = m0 / rho_d
     r0 = ((3.0_dp*V0)/(4.0_dp*pi))**(third)
-    V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
     m_seed = V_seed * rho_d
     d0 = 2.0_dp * r0
 
@@ -230,60 +243,84 @@ module mini_cloud_3_lognormal_mod
     q_2 = y(3)
     q_v = y(4)
 
+    call reproject_q2(q_0, q_1, q_2, nd_atm)
+
     deallocate(y, rwork, iwork, d_g, LJ_g, molg_g, eta_g, VMR_bg)
 
   end subroutine mini_cloud_3_lognormal
+
+  subroutine reproject_q2(q_0, q_1, q_2, nd_atm_in)
+    !! Keep the stored second moment consistent with the sigma_m bounds used for the rates.
+    !! ln^2 sigma_m = ln(N Z / M^2) = ln(q_0 q_2 n_atm / q_1^2). Inside [lnsig2_min, lnsig2_max] q_2 is
+    !! left untouched (it floats freely and sets sigma); outside, q_2 is reset so sigma_m sits on the
+    !! bound. q_0 (number) and q_1 (mass) are never changed. N Z / M^2 < 1 is unrealisable for any
+    !! distribution (negative variance) and is lifted to the lower bound. Call after the microphysics
+    !! solve and after vertical transport. Cloud-free layers (tracers at the 1e-30 floor) are skipped.
+    implicit none
+    real(dp), intent(in) :: q_0, nd_atm_in
+    real(dp), intent(in) :: q_1
+    real(dp), intent(inout) :: q_2
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
+    real(dp) :: q1t, lnsig2
+
+    q1t = q_1
+    if ((q_0 <= 0.0_dp) .or. (q1t <= q_active)) return   ! active = condensed mass present; q_0 may sit at the floor
+
+    lnsig2 = log(max(q_0 * max(q_2, 1.0e-300_dp) * nd_atm_in / q1t**2, 1.0e-300_dp))
+    if (lnsig2 > lnsig2_max) then
+      q_2 = q1t**2 * exp(lnsig2_max) / (q_0 * nd_atm_in)
+    else if (lnsig2 < lnsig2_min) then
+      q_2 = q1t**2 * exp(lnsig2_min) / (q_0 * nd_atm_in)
+    end if
+
+  end subroutine reproject_q2
 
   subroutine RHS_mom(n_eq, time, y, f)
     implicit none
 
     integer, intent(in) :: n_eq
     real(dp), intent(inout) :: time
-    real(dp), dimension(n_eq), intent(inout) :: y
-    real(dp), dimension(n_eq), intent(inout) :: f
+    real(dp), dimension(n_eq), intent(in) :: y
+    real(dp), dimension(n_eq), intent(out) :: f
 
     real(dp) :: f_cond1, f_cond2
     real(dp) :: f_nuc_hom, f_seed_evap
     real(dp) :: f_coal0, f_coag0, f_coal2, f_coag2
-    real(dp) :: m_c, m_med, m_n, r_c, r_med, r_n
+    real(dp) :: m_c, m_med, r_c, r_med, r_n
     real(dp) :: beta, sat, vf_s, vf_e, vf
     real(dp) :: p_v, n_v, fx
 
-    real(dp) :: lnsig2, lnsig, sig
+    real(dp) :: lnsig2
     real(dp) ::  Kn, Kn_m, Kn_m2, Kn_n, Kn_b
+    real(dp), dimension(n_eq) :: yl
 
     !! In this routine, you calculate the instantaneous new fluxes (f) for each moment
     !! The current values of each moment (y) are typically kept constant
     !! Basically, you solve for the RHS of the ODE for each moment
 
-    !! Limit y values
-    y(:) = max(y(:),1e-30_dp)
-
-    !! Convert y to real physical numbers to calculate f
-    y(1) = y(1)*nd_atm ! Convert to real number density
-    y(2) = y(2)*rho   ! Convert to real mass density
-    y(3) = y(3)*rho**2   ! Convert to real mass density
-    y(4) = y(4)*rho   ! Convert to real mass density
+    !! Work on a floored local copy in physical units: DLSODE's y must not be modified here
+    !! (it is the solver's trial state, also used for the finite-difference Jacobian, mf = 22).
+    yl(:) = max(y(:),1e-30_dp)
+    yl(1) = yl(1)*nd_atm    ! number density [cm-3]
+    yl(2) = yl(2)*rho       ! mass density [g cm-3]
+    yl(3) = yl(3)*rho**2    ! second mass moment [g2 cm-3]
+    yl(4) = yl(4)*rho       ! vapour mass density [g cm-3]
 
     !! Find the true vapour VMR
-    p_v = y(4) * Rd_v * T     !! Pressure of vapour
+    p_v = yl(4) * Rd_v * T     !! Pressure of vapour
     n_v = p_v/(kb*T)        !! Number density of vapour
 
     !! Calculate log(sigma_g)**2
-    lnsig = sqrt(max(log((y(1)*y(3))/(y(2)**2)),0.0_dp))
-    sig = max(exp(lnsig),1.01_dp)
-    sig = min(sig,3.0_dp)
-
-    lnsig2 = log(sig)**2
+    lnsig2 = min(max(log((yl(1)*yl(3))/(yl(2)**2)), lnsig2_min), lnsig2_max)
   
     !! Mean mass of particle
-    m_c = max(y(2)/y(1), m_seed)
+    m_c = max(yl(2)/yl(1), m_seed)
     m_med = max(m_c * exp(-0.5_dp * lnsig2),m_seed)
-    m_n = max(m_med * exp(0.5_dp * lnsig2),m_seed)
 
     !! Mass weighted mean radius of particle
     r_med = max(((3.0_dp*m_med)/(4.0_dp*pi*rho_d))**(third), r_seed)
-    r_n = max(((3.0_dp*m_n)/(4.0_dp*pi*rho_d))**(third), r_seed)
+    !! Number-mean radius <r> = r_med exp(ln^2 sigma_r / 2) = r_med exp(ln^2 sigma_m / 18)
+    r_n = max(r_med * exp(lnsig2/18.0_dp), r_seed)
     r_c = max(((3.0_dp*m_c)/(4.0_dp*pi*rho_d))**(third), r_seed)
 
 
@@ -317,13 +354,13 @@ module mini_cloud_3_lognormal_mod
     sat = p_v/p_vap
 
     !! Calculate condensation rate
-    call calc_cond(n_eq, y, r_med, Kn, Kn_m, Kn_m2, n_v, sat, lnsig2, f_cond1, f_cond2)
+    call calc_cond(n_eq, yl, r_med, Kn, Kn_m, Kn_m2, n_v, sat, lnsig2, f_cond1, f_cond2)
 
     !! Calculate homogenous nucleation rate
-    call calc_hom_nuc(n_eq, y, sat, n_v, f_nuc_hom)
+    call calc_hom_nuc(n_eq, yl, sat, n_v, f_nuc_hom)
 
     !! Calculate seed particle evaporation rate
-    call calc_seed_evap(n_eq, y, m_c, f_cond1, f_seed_evap)
+    call calc_seed_evap(n_eq, yl, m_c, f_cond1, f_seed_evap)
 
     !! Calculate the coagulation rate
     call calc_coag(m_med, r_med, lnsig2, Kn, f_coag0, f_coag2)
@@ -332,9 +369,9 @@ module mini_cloud_3_lognormal_mod
     call calc_coal(r_med, r_n, r_c, vf, lnsig2, Kn_n, Kn_m, f_coal0, f_coal2)
 
     !! Calculate final net flux rate for each moment and vapour
-    f(1) = (f_nuc_hom + f_seed_evap) + (f_coag0 + f_coal0)*y(1)**2
-    f(2) = m_seed*(f_nuc_hom  + f_seed_evap) + f_cond1*y(1)
-    f(3) = m_seed**2*(f_nuc_hom  + f_seed_evap) + 2.0_dp*f_cond2*y(2) + (f_coag2 + f_coal2)*y(2)**2
+    f(1) = (f_nuc_hom + f_seed_evap) + (f_coag0 + f_coal0)*yl(1)**2
+    f(2) = m_seed*(f_nuc_hom  + f_seed_evap) + f_cond1*yl(1)
+    f(3) = m_seed**2*(f_nuc_hom  + f_seed_evap) + 2.0_dp*f_cond2*yl(2) + (f_coag2 + f_coal2)*yl(2)**2
     f(4) = -f(2)
 
     !! Convert f to ratios
@@ -342,12 +379,6 @@ module mini_cloud_3_lognormal_mod
     f(2) = f(2)/rho
     f(3) = f(3)/rho**2
     f(4) = f(4)/rho
-      
-    !! Convert y back to ratios
-    y(1) = y(1)/nd_atm
-    y(2) = y(2)/rho
-    y(3) = y(3)/rho**2
-    y(4) = y(4)/rho
 
   end subroutine RHS_mom
 
@@ -362,23 +393,26 @@ module mini_cloud_3_lognormal_mod
     real(dp), intent(out) :: dmdt1, dmdt2
 
     real(dp) :: dmdt_low1, dmdt_high1, dmdt_low2, dmdt_high2
-    real(dp) :: c_facl1, c_facg1
+    real(dp) :: low_coeff, high_coeff, driving
     real(dp) :: Knd_m, Knd_m2, fx_m, fx_m2, Kn_crit_m, Kn_crit_m2
 
+    !! Rate coefficients with the common driving factor n_v (1 - 1/S) removed. The regime switch
+    !! (Kn_crit) depends only on these, so it stays finite at S = 1 where both rates are zero.
+    low_coeff  = 4.0_dp * pi * r_med * D * m0
+    high_coeff = 4.0_dp * pi * r_med**2 * vth * m0 * alp
+    driving = n_v * (1.0_dp - 1.0_dp/sat)
 
     !! Diffusive limited regime (Kn << 1) [g s-1]
-    c_facl1 = 4.0_dp * pi * r_med * D * m0 * n_v * (1.0_dp - 1.0_dp/sat)
-    dmdt_low1 = c_facl1 * exp(1.0_dp/18.0_dp * lnsig2)
-    dmdt_low2 = c_facl1 * exp(7.0_dp/18.0_dp * lnsig2)
+    dmdt_low1 = low_coeff * driving * exp(1.0_dp/18.0_dp * lnsig2)
+    dmdt_low2 = low_coeff * driving * exp(7.0_dp/18.0_dp * lnsig2)
 
     !! Free molecular flow regime (Kn >> 1) [g s-1]
-    c_facg1 = 4.0_dp * pi * r_med**2 * vth * m0 * n_v * alp * (1.0_dp - 1.0_dp/sat)
-    dmdt_high1 = c_facg1 * exp(2.0_dp/9.0_dp * lnsig2)
-    dmdt_high2 = c_facg1 * exp(8.0_dp/9.0_dp * lnsig2)
+    dmdt_high1 = high_coeff * driving * exp(2.0_dp/9.0_dp * lnsig2)
+    dmdt_high2 = high_coeff * driving * exp(8.0_dp/9.0_dp * lnsig2)
 
     !! Critical Knudsen number
-    Kn_crit_m = Kn * (dmdt_high1/dmdt_low1)
-    Kn_crit_m2 = Kn * (dmdt_high2/dmdt_low2)
+    Kn_crit_m  = Kn * (high_coeff/low_coeff) * exp((2.0_dp/9.0_dp - 1.0_dp/18.0_dp) * lnsig2)
+    Kn_crit_m2 = Kn * (high_coeff/low_coeff) * exp((8.0_dp/9.0_dp - 7.0_dp/18.0_dp) * lnsig2)
 
     !! Kn' (Woitke & Helling 2003)
     Knd_m = Kn_m/Kn_crit_m

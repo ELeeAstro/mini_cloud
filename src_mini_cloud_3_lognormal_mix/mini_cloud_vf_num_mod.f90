@@ -13,56 +13,124 @@ module mini_cloud_vf_num_mod
 
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp / 3.0_dp * pi * r_seed**3
+  real(dp), parameter :: r_num_min = 1.0e-30_dp
 
   real(dp), parameter :: v_floor = 1.0e-30_dp
   real(dp), parameter :: tiny_pos = 1.0e-300_dp
 
   !! Gauss-Hermite quadrature order.
-  !! 16 is usually enough for smooth lognormal averages with sig_g <= 3.
-  integer, parameter :: nq_gh = 16
+  !! Each moment-weighted velocity <m^k v>/<m^k> is evaluated as a plain average of v over the
+  !! m^k-shifted lognormal (median ln m_med + k ln^2 sigma_m, same width), which places the nodes
+  !! where the weight is.  The 48-node rule resolves the broadest allowed distribution much more
+  !! accurately than the old unshifted 16-node sum.
+  integer, parameter :: nq_gh = 48
 
-  real(dp), parameter :: r_dyn_max = 1.0e-1_dp
 
-  !! Physicists' Gauss-Hermite nodes and weights:
+  !! Physicists' Gauss-Hermite nodes and weights (numpy.polynomial.hermite.hermgauss(48)):
   !! integral exp(-x^2) f(x) dx ~= sum_i w_i f(x_i)
   real(dp), parameter :: gh_x(nq_gh) = [ &
-    -4.688738939305819_dp, &
-    -3.869447904860123_dp, &
-    -3.176999161979956_dp, &
-    -2.546202157847481_dp, &
-    -1.951787990916254_dp, &
-    -1.380258539198881_dp, &
-    -0.822951449144656_dp, &
-    -0.273481046138152_dp, &
-     0.273481046138152_dp, &
-     0.822951449144656_dp, &
-     1.380258539198881_dp, &
-     1.951787990916254_dp, &
-     2.546202157847481_dp, &
-     3.176999161979956_dp, &
-     3.869447904860123_dp, &
-     4.688738939305819_dp ]
+    -8.97531508193168648e+00_dp, &
+    -8.31075219070478433e+00_dp, &
+    -7.75929551976577514e+00_dp, &
+    -7.26604655416435108e+00_dp, &
+    -6.81006457807414112e+00_dp, &
+    -6.38056409618641052e+00_dp, &
+    -5.97107222501354507e+00_dp, &
+    -5.57731698122372865e+00_dp, &
+    -5.19628771879236417e+00_dp, &
+    -4.82575722813320951e+00_dp, &
+    -4.46401454693445920e+00_dp, &
+    -4.10970460356058975e+00_dp, &
+    -3.76172649022835781e+00_dp, &
+    -3.41916596936388473e+00_dp, &
+    -3.08124898864510577e+00_dp, &
+    -2.74730862482238347e+00_dp, &
+    -2.41676090487321638e+00_dp, &
+    -2.08908666094427620e+00_dp, &
+    -1.76381757989529997e+00_dp, &
+    -1.44052522013756512e+00_dp, &
+    -1.11881215240215659e+00_dp, &
+    -7.98304627778562148e-01_dp, &
+    -4.78646337594496096e-01_dp, &
+    -1.59492935848862455e-01_dp, &
+     1.59492935848862455e-01_dp, &
+     4.78646337594496096e-01_dp, &
+     7.98304627778562148e-01_dp, &
+     1.11881215240215659e+00_dp, &
+     1.44052522013756512e+00_dp, &
+     1.76381757989529997e+00_dp, &
+     2.08908666094427620e+00_dp, &
+     2.41676090487321638e+00_dp, &
+     2.74730862482238347e+00_dp, &
+     3.08124898864510577e+00_dp, &
+     3.41916596936388473e+00_dp, &
+     3.76172649022835781e+00_dp, &
+     4.10970460356058975e+00_dp, &
+     4.46401454693445920e+00_dp, &
+     4.82575722813320951e+00_dp, &
+     5.19628771879236417e+00_dp, &
+     5.57731698122372865e+00_dp, &
+     5.97107222501354507e+00_dp, &
+     6.38056409618641052e+00_dp, &
+     6.81006457807414112e+00_dp, &
+     7.26604655416435108e+00_dp, &
+     7.75929551976577514e+00_dp, &
+     8.31075219070478433e+00_dp, &
+     8.97531508193168648e+00_dp ]
 
   real(dp), parameter :: gh_w(nq_gh) = [ &
-    2.654807474011182e-10_dp, &
-    2.320980844865211e-7_dp,  &
-    2.711513244082222e-5_dp,  &
-    9.322840086241805e-4_dp,  &
-    1.288031153550998e-2_dp,  &
-    8.381004139898775e-2_dp,  &
-    2.806474585285336e-1_dp,  &
-    5.079294790166139e-1_dp,  &
-    5.079294790166139e-1_dp,  &
-    2.806474585285336e-1_dp,  &
-    8.381004139898775e-2_dp,  &
-    1.288031153550998e-2_dp,  &
-    9.322840086241805e-4_dp,  &
-    2.711513244082222e-5_dp,  &
-    2.320980844865211e-7_dp,  &
-    2.654807474011182e-10_dp ]
+    7.93555146077419005e-36_dp, &
+    5.98461269331382533e-31_dp, &
+    3.68503608015066558e-27_dp, &
+    5.56457746890216999e-24_dp, &
+    3.18838732350515096e-21_dp, &
+    8.73015960118667187e-19_dp, &
+    1.31515962265841237e-16_dp, &
+    1.19758986547918108e-14_dp, &
+    7.04693258154594933e-13_dp, &
+    2.81529653783816253e-11_dp, &
+    7.93046749516534712e-10_dp, &
+    1.62251413589578227e-08_dp, &
+    2.46865899366974258e-07_dp, &
+    2.84725869173483497e-06_dp, &
+    2.52859902774848908e-05_dp, &
+    1.75150431801172402e-04_dp, &
+    9.56392319819415987e-04_dp, &
+    4.15300491197755257e-03_dp, &
+    1.44449615749810915e-02_dp, &
+    4.04796769846038421e-02_dp, &
+    9.18222970792852283e-02_dp, &
+    1.69204471945641199e-01_dp, &
+    2.53961542664759066e-01_dp, &
+    3.11001030377962895e-01_dp, &
+    3.11001030377962895e-01_dp, &
+    2.53961542664759066e-01_dp, &
+    1.69204471945641199e-01_dp, &
+    9.18222970792852283e-02_dp, &
+    4.04796769846038421e-02_dp, &
+    1.44449615749810915e-02_dp, &
+    4.15300491197755257e-03_dp, &
+    9.56392319819415987e-04_dp, &
+    1.75150431801172402e-04_dp, &
+    2.52859902774848908e-05_dp, &
+    2.84725869173483497e-06_dp, &
+    2.46865899366974258e-07_dp, &
+    1.62251413589578227e-08_dp, &
+    7.93046749516534712e-10_dp, &
+    2.81529653783816253e-11_dp, &
+    7.04693258154594933e-13_dp, &
+    1.19758986547918108e-14_dp, &
+    1.31515962265841237e-16_dp, &
+    8.73015960118667187e-19_dp, &
+    3.18838732350515096e-21_dp, &
+    5.56457746890216999e-24_dp, &
+    3.68503608015066558e-27_dp, &
+    5.98461269331382533e-31_dp, &
+    7.93555146077419005e-36_dp ]
 
-  real(dp), parameter :: N_c_min = 1.0e-12_dp      ! cm^-3
-  real(dp), parameter :: rho_c_min = 1.0e-20_dp    ! g cm^-3    
+  real(dp), parameter :: N_c_min = 1.0e-20_dp      ! cm^-3   (only guards division by ~0; tracer floor gives N_c >~ 1e-15)
+  real(dp), parameter :: rho_c_min = 1.0e-40_dp    ! g cm^-3 (only guards division by ~0; tracer floor gives rho_c >~ 1e-39)
+  real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
 
   !! Diameter, LJ potential and molecular weight for background gases
   real(dp), parameter :: d_OH = 3.06e-8_dp,   LJ_OH = 100.0_dp * kb,   molg_OH = 17.00734_dp
@@ -146,7 +214,8 @@ contains
     rho_c_t = sum(rho_c(:))
     Z_c_t = q_2 * rho**2
 
-    if (N_c <= N_c_min .or. rho_c_t <= rho_c_min) then
+    if (sum(q_1(:)) <= q_active .or. &
+        N_c <= N_c_min .or. rho_c_t <= rho_c_min) then
       v_f(:) = 0.0_dp
       call cleanup_local(VMR_bg)
       return
@@ -175,14 +244,14 @@ contains
 
     lnsig = sqrt(lnsig2)
 
-    !! Match your original limiter: 1.01 <= sigma_g <= 3.
+    !! Match the microphysics limiter: 1.01 <= sigma_g <= 27 (sigma_r = sigma_g^(1/3) <= 3).
     sig_g = max(exp(lnsig), 1.01_dp)
-    sig_g = min(sig_g, 3.0_dp)
+    sig_g = min(sig_g, 27.0_dp)
     lnsig = log(sig_g)
     lnsig2 = lnsig**2
 
     !! Median mass of the lognormal mass distribution
-    m_med = max(m_c * exp(-0.5_dp * lnsig2), m_seed)
+    m_med = max(m_c * exp(-0.5_dp * lnsig2), tiny_pos)
 
     call lognormal_moment_velocities( &
       m_med=m_med, &
@@ -225,8 +294,7 @@ contains
 
     integer :: iq
     real(dp) :: x, w
-    real(dp) :: logm, m, r, v
-    real(dp) :: weight0, weight1, weight2
+    real(dp) :: logm, v
     real(dp) :: num0, num1, num2
     real(dp) :: den0, den1, den2
 
@@ -238,45 +306,46 @@ contains
     den1 = 0.0_dp
     den2 = 0.0_dp
 
+    !! For a lognormal number distribution in particle mass, n(m) m^k is again lognormal with the
+    !! same width and median ln m_med + k ln^2 sigma_m. So <m^k v>/<m^k> is the plain Gauss-Hermite
+    !! average of v over that shifted lognormal: ln m = ln m_med + k lnsig^2 + sqrt(2) lnsig x.
     do iq = 1, nq_gh
 
       x = gh_x(iq)
       w = gh_w(iq)
 
-      !! For a lognormal in particle mass:
-      !! ln m = ln m_med + sqrt(2) * sigma_ln_m * x
       logm = log(max(m_med, tiny_pos)) + sqrt(2.0_dp) * lnsig * x
-      m = exp(logm)
 
-      r = max(((3.0_dp * m) / (4.0_dp * pi * rho_d_m))**third, r_seed)
-      r = min(r, r_dyn_max)
+      !! k = 0 : number-weighted
+      v = velocity_at_logm(logm)
+      num0 = num0 + w * v
+      den0 = den0 + w
 
-      v = terminal_velocity_particle( &
-        r=r, &
-        rho_d_m=rho_d_m, &
-        rho=rho, &
-        eta=eta, &
-        mfp=mfp, &
-        grav=grav )
+      !! k = 1 : mass-weighted
+      v = velocity_at_logm(logm + lnsig**2)
+      num1 = num1 + w * v
+      den1 = den1 + w
 
-      weight0 = w
-      weight1 = w * m
-      weight2 = w * m * m
-
-      num0 = num0 + weight0 * v
-      den0 = den0 + weight0
-
-      num1 = num1 + weight1 * v
-      den1 = den1 + weight1
-
-      num2 = num2 + weight2 * v
-      den2 = den2 + weight2
+      !! k = 2 : second-mass-moment-weighted
+      v = velocity_at_logm(logm + 2.0_dp * lnsig**2)
+      num2 = num2 + w * v
+      den2 = den2 + w
 
     end do
 
     if (size(v_f) >= 1) v_f(1) = max(num0 / max(den0, tiny_pos), v_floor)
     if (size(v_f) >= 2) v_f(2) = max(num1 / max(den1, tiny_pos), v_floor)
     if (size(v_f) >= 3) v_f(3) = max(num2 / max(den2, tiny_pos), v_floor)
+
+  contains
+
+    real(dp) function velocity_at_logm(lm) result(vel)
+      real(dp), intent(in) :: lm
+      real(dp) :: mm, rr
+      mm = exp(min(lm, 700.0_dp))
+      rr = max(((3.0_dp * mm) / (4.0_dp * pi * rho_d_m))**third, r_num_min)
+      vel = terminal_velocity_particle(r=rr, rho_d_m=rho_d_m, rho=rho, eta=eta, mfp=mfp, grav=grav)
+    end function velocity_at_logm
 
   end subroutine lognormal_moment_velocities
 
@@ -296,17 +365,17 @@ contains
     real(dp) :: reynolds_fac
     real(dp) :: delta_rho
 
-    Kn = mfp / max(r, r_seed)
+    Kn = mfp / max(r, r_num_min)
 
     delta_rho = max(rho_d_m - rho, 0.0_dp)
 
     !! Cunningham slip factor, Jung et al. 2012
-    beta = 1.0_dp + Kn * (1.165_dp + 0.480_dp * exp(-0.101_dp / max(Kn, tiny_pos)))
+    beta = 1.0_dp + Kn * (1.165_dp + 0.480_dp * exp(-1.001_dp / max(Kn, tiny_pos)))
 
     !! Optional Reynolds correction.
     !! For first tests, I would set this to 1.0_dp and only re-enable it later.
     reynolds_fac = (1.0_dp + &
-      ((0.45_dp * grav * r**3 * rho * rho_d_m) / max(54.0_dp * eta**2, tiny_pos))**0.4_dp &
+      ((0.45_dp * grav * r**3 * rho * delta_rho) / max(54.0_dp * eta**2, tiny_pos))**0.4_dp &
       )**(-1.25_dp)
 
     v = (2.0_dp * grav * r**2 * delta_rho) / max(9.0_dp * eta, tiny_pos)

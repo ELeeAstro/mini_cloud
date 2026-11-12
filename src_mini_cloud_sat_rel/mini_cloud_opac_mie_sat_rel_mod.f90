@@ -19,8 +19,7 @@ module mini_cloud_opac_mie_sat_rel_mod
 
   end type nk_table
 
-  character(len=50) :: p_2_nk
-  !$omp threadprivate (p_2_nk)
+  character(len=*), parameter :: p_2_nk = 'nk_tables/'
 
   type(nk_table), allocatable, dimension(:)  :: nk
   !$omp threadprivate (nk)
@@ -60,7 +59,9 @@ module mini_cloud_opac_mie_sat_rel_mod
   !!   gg_sp(l)    = gsca_shape(j,l) / sca_shape(j,l)
   real(dp), allocatable, dimension(:,:), save :: k_ext_shape, sca_shape, gsca_shape
   logical, save :: opac_initialized = .False.
-  !$omp threadprivate (k_ext_shape, sca_shape, gsca_shape, opac_initialized)
+  ! These precomputed tables are initialized once before the column loop and
+  ! subsequently read by every OpenMP thread.  They must therefore remain
+  ! shared; making them threadprivate leaves worker threads uninitialized.
 
   public :: init_opac_mie_sat_rel, opac_mie_sat_rel
   private :: locate, linear_log_interp, &
@@ -87,7 +88,6 @@ contains
     integer :: j, l, nk_idx
 
     if (first_call .eqv. .True.) then
-      p_2_nk = 'nk_tables/'
       first_call = .False.
     end if
 

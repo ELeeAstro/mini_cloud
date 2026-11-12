@@ -58,14 +58,16 @@ module mini_cloud_vf_mod
 
     real(dp), dimension(2), intent(out) :: v_f
 
-    integer :: n_bg, j
+    integer :: n_bg
     real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta, cT
     real(dp), allocatable, dimension(:) :: VMR_bg
     real(dp) :: Kn, Kn_b, Kn_n, Kn_m, vf_s, vf_e, Ep, St, Rey, gam_fac, fx
-    real(dp) :: m_c, r_c, r_n, N_c, rho_c_t, rho_d_m, m_seed
+    real(dp) :: m_c, r_c, r_n, N_c, rho_c_t, rho_d_m, m_seed, V_tot, delta_rho
     real(dp), dimension(ndust) :: rho_c
 
     real(dp), parameter :: A = 1.639_dp
+    real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-40_dp
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
@@ -109,14 +111,23 @@ module mini_cloud_vf_mod
     rho_c(:) = q_1(:)*rho
     rho_c_t = sum(rho_c(:))
 
+    if ((sum(q_1(:)) <= q_active) .or. &
+        (N_c <= N_c_min) .or. (rho_c_t <= rho_c_min)) then
+      v_f(:) = 0.0_dp
+      deallocate(d_g, LJ_g, molg_g, eta_g)
+      return
+    end if
+
     !! Mean mass of particle
     m_c = max(rho_c_t/N_c,m_seed)
 
-    !! Average bulk density of particles
-    rho_d_m = 0.0_dp
-    do j = 1, ndust
-      rho_d_m = rho_d_m + (rho_c(j)/rho_c_t) * rho_d(j)
-    end do
+    !! Bulk density of compact internally mixed particles from additive material volumes
+    V_tot = sum(rho_c(:)/rho_d(:))
+    if (V_tot > 0.0_dp) then
+      rho_d_m = rho_c_t/V_tot
+    else
+      rho_d_m = rho_d(1)
+    end if
 
     !! Mass weighted mean radius of particle
     r_c = max(((3.0_dp*m_c)/(4.0_dp*pi*rho_d_m))**(third), r_seed)
@@ -132,12 +143,13 @@ module mini_cloud_vf_mod
     Kn_m = Kn * g53
 
     !! Now find moment dependent settling velocities
-    St = (2.0_dp * grav * r_c**2 * (rho_d_m - rho))/(9.0_dp * eta) 
-    Ep = (sqrt(pi)*grav*rho_d_m*r_c)/(2.0_dp*cT*rho)
+    delta_rho = max(rho_d_m - rho, 0.0_dp)
+    St = (2.0_dp * grav * r_c**2 * delta_rho)/(9.0_dp * eta)
+    Ep = (sqrt(pi)*grav*delta_rho*r_c)/(2.0_dp*cT*rho)
 
     !! Zeroth moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*rho_d_m)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_n**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     gam_fac = g53 + A*Kn_b*g43
     vf_s = St * gam_fac * Rey
 
@@ -154,7 +166,7 @@ module mini_cloud_vf_mod
 
     !! First  moment
     !! Settling velocity (Stokes regime)
-    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*rho_d_m)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+    Rey = (1.0_dp + ((0.45_dp*grav*r_c**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
     gam_fac = g83 + A*Kn_b*g73
     vf_s = St * gam_fac * Rey
 

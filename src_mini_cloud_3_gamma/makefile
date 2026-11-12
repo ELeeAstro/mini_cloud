@@ -5,10 +5,10 @@ F90 = gfortran
 F90LINKER = $(F90)
 
 # Default build type is release
-FFLAGS = -O3 -pipe #Default release flags
+FFLAGS = -O3 -pipe -fopenmp #Default release flags
 
 # Debugging flags
-DEBUG_FLAGS = -Og -g -pipe -Wall -Wextra -fbacktrace -fcheck=all -ffpe-trap=invalid,zero,overflow
+DEBUG_FLAGS = -Og -g -pipe -fopenmp -Wall -Wextra -fbacktrace -fcheck=all -ffpe-trap=invalid,zero,overflow
 
 # Source files (mix of .f and .f90 files)
 SRCS_F90 = \

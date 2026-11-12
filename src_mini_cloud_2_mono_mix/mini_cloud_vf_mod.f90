@@ -53,11 +53,13 @@ module mini_cloud_vf_mod
 
     real(dp), intent(out) :: v_f
 
-    integer :: n_bg, j
+    integer :: n_bg
     real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta, cT
     real(dp), allocatable, dimension(:) :: VMR_bg
-    real(dp) :: m_c, r_c, Kn, Kn_b, beta, vf_s, N_c, rho_c_t, rho_d_m, m_seed
+    real(dp) :: m_c, r_c, Kn, beta, vf_s, N_c, rho_c_t, rho_d_m, m_seed, V_tot, delta_rho
     real(dp), dimension(ndust) :: rho_c
+    real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-40_dp
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
 
 
     !! Find the number density of the atmosphere
@@ -102,16 +104,25 @@ module mini_cloud_vf_mod
     rho_c(:) = q_1(:)*rho
     rho_c_t = sum(rho_c(:))
 
+    if ((sum(q_1(:)) <= q_active) .or. &
+        (N_c <= N_c_min) .or. (rho_c_t <= rho_c_min)) then
+      v_f = 0.0_dp
+      deallocate(d_g, LJ_g, molg_g, eta_g)
+      return
+    end if
+
     !! Calculate vf from final results of interaction
 
     !! Mean mass of particle
     m_c = max(rho_c_t/N_c,m_seed)
 
-    !! Average bulk density of particles
-    rho_d_m = 0.0_dp
-    do j = 1, ndust
-      rho_d_m = rho_d_m + (rho_c(j)/rho_c_t) * rho_d(j)
-    end do
+    !! Bulk density of compact internally mixed particles from additive material volumes
+    V_tot = sum(rho_c(:)/rho_d(:))
+    if (V_tot > 0.0_dp) then
+      rho_d_m = rho_c_t/V_tot
+    else
+      rho_d_m = rho_d(1)
+    end if
 
     !! Mass weighted mean radius of particle
     r_c = max(((3.0_dp*m_c)/(4.0_dp*pi*rho_d_m))**(third), r_seed)
@@ -121,12 +132,14 @@ module mini_cloud_vf_mod
     Kn = mfp/r_c
 
     !! Cunningham slip factor (Jung et al. 2012)
-    beta = 1.0_dp + Kn*(1.165_dp + 0.480_dp * exp(-0.101_dp/Kn))
+    beta = 1.0_dp + Kn*(1.165_dp + 0.480_dp * exp(-1.001_dp/Kn))
+
+    delta_rho = max(rho_d_m - rho, 0.0_dp)
 
     !! Settling velocity (Stokes regime)
-    vf_s = (2.0_dp * beta * grav * r_c**2 * (rho_d_m - rho))/(9.0_dp * eta) & 
+    vf_s = (2.0_dp * beta * grav * r_c**2 * delta_rho)/(9.0_dp * eta) &
      & * (1.0_dp &
-     & + ((0.45_dp*grav*r_c**3*rho*rho_d_m)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
+     & + ((0.45_dp*grav*r_c**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
 
     v_f = max(vf_s, 1.0e-30_dp)
 

@@ -271,8 +271,8 @@ module mini_cloud_3_gamma_mix_mod
 
     integer, intent(in) :: n_eq
     real(dp), intent(inout) :: time
-    real(dp), dimension(n_eq), intent(inout) :: y
-    real(dp), dimension(n_eq), intent(inout) :: f
+    real(dp), dimension(n_eq), intent(in) :: y
+    real(dp), dimension(n_eq), intent(out) :: f
 
     real(dp) :: f_coag0, f_coag2, f_coal0, f_coal2
     real(dp) :: m_c, r_n, r_c, Kn, Kn_b, Kn_n, Kn_m, Kn_m2
@@ -286,6 +286,7 @@ module mini_cloud_3_gamma_mix_mod
     real(dp), dimension(ndust) :: f_nuc_hom, f_cond1, f_cond2, f_seed_evap
 
     real(dp) :: sig2, nu, lam, lgnu, lgnu1, lgnu2, gi_m1_3, dZ_nuc, dZ_cond, dZ_coll
+    real(dp), dimension(n_eq) :: y_eval
 
     real(dp), parameter :: A = 1.639_dp
 
@@ -294,14 +295,14 @@ module mini_cloud_3_gamma_mix_mod
     !! Basically, you solve for the RHS of the ODE for each moment
 
     !! Limit y values
-    y(:) = max(y(:),1e-30_dp)
+    y_eval(:) = max(y(:),1e-30_dp)
     f(:) = 0.0_dp
 
     !! Convert y to real physical numbers to calculate f
-    N_c = max(y(1)*nd_atm, 1.0e-300_dp) ! Convert to real number density
-    rho_c(:) = y(2:2+ndust-1)*rho         ! Convert to real mass density
-    Z_c_t = y(2+ndust)*rho**2             ! Convert to real total second mass moment density
-    rho_v(:) = y(3+ndust:2+2*ndust)*rho   ! Convert to real mass density
+    N_c = max(y_eval(1)*nd_atm, 1.0e-300_dp) ! Convert to real number density
+    rho_c(:) = y_eval(2:2+ndust-1)*rho         ! Convert to real mass density
+    Z_c_t = y_eval(2+ndust)*rho**2             ! Convert to real total second mass moment density
+    rho_v(:) = y_eval(3+ndust:2+2*ndust)*rho   ! Convert to real mass density
 
     !! Find the true vapour VMR
     p_v(:) = rho_v(:) * cld(:)%Rd_v * T     !! Pressure of vapour

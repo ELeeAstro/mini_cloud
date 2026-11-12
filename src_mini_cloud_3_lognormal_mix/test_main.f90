@@ -1,6 +1,6 @@
 program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
-  use mini_cloud_3_lognormal_mix_mod, only : mini_cloud_3_lognormal_mix
+  use mini_cloud_3_lognormal_mix_mod, only : mini_cloud_3_lognormal_mix, reproject_q2
   use mini_cloud_vf_num_mod, only : mini_cloud_vf
   use mini_cloud_opac_mie_mod, only : opac_mie
   use vert_adv_exp_mod, only : vert_adv_exp
@@ -196,6 +196,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -215,6 +219,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
         do i = 1, nlay
@@ -243,6 +251,10 @@ program test_mini_cloud_3
         q_0(:) = max(q(:,nsp+1), 1e-30_dp)
         q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-30_dp)
         q_2(:) = max(q(:,2*nsp+2), 1e-30_dp)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -401,6 +413,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -420,6 +436,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
         do i = 1, nlay
@@ -448,6 +468,10 @@ program test_mini_cloud_3
         q_0(:) = max(q(:,nsp+1), 1e-30_dp)
         q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-30_dp)
         q_2(:) = max(q(:,2*nsp+2), 1e-30_dp)
+        !! Keep q_2 within the sigma_m bounds after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
