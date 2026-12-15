@@ -1,9 +1,8 @@
 program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
-  use mini_cloud_3_gamma_mix_mod, only : mini_cloud_3_gamma_mix
+  use mini_cloud_3_gamma_mix_mod, only : mini_cloud_3_gamma_mix, reproject_q2, q2_floor
   use mini_cloud_vf_num_mod, only : mini_cloud_vf
   use mini_cloud_opac_mie_mod, only : opac_mie
-  use vert_diff_exp_mod, only : vert_diff_exp
   use vert_adv_exp_mod, only : vert_adv_exp
   use vert_adv_csl_mass_mod, only : vert_adv_csl_mass
   use vert_diff_imp_mod, only : vert_diff_imp
@@ -17,7 +16,7 @@ program test_mini_cloud_3
 
   real(dp), parameter :: pi = 4.0_dp * atan(1.0_dp)
   real(dp), parameter :: kb = 1.380649e-16_dp ! erg K^-1 - Boltzmann's constant
-  real(dp), parameter :: amu = 1.66053906660e-24_dp ! g - Atomic mass unit
+  real(dp), parameter :: amu = 1.66053906892e-24_dp ! g - Atomic mass unit
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
 
@@ -53,7 +52,7 @@ program test_mini_cloud_3
   t_step = 100.0_dp
 
   !! Number of iterations
-  n_it = 10000
+  n_it = 100000
 
   !! Start time
   time = 6840.0_dp
@@ -76,7 +75,7 @@ program test_mini_cloud_3
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
       !! Wavelengths to calculate opacity
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
@@ -175,9 +174,9 @@ program test_mini_cloud_3
       !! Assumed condensate species
       allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nsp))
       sp = (/'KCl', 'ZnS'/)
-      rho_d = (/1.99_dp, 3.9_dp/)
+      rho_d = (/1.99_dp, 4.09_dp/)
       mol_w_sp = (/74.5513_dp, 97.4450_dp/)
-      mol_w_v = (/74.5513_dp, 97.4450_dp/)
+      mol_w_v = (/74.5513_dp, 65.38_dp/)   ! key vapour: KCl, Zn
 
       m_seed = V_seed * rho_d(1)
 
@@ -190,6 +189,7 @@ program test_mini_cloud_3
       q_2(:) = 1e-30_dp
 
       q0(:) = 1e-30_dp
+      q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 1.17e-7_dp * mol_w_v(1)/mu(nlay)
       q0(2) = 3.63e-8_dp * mol_w_v(2)/mu(nlay)
 
@@ -231,6 +231,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the distribution limits after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -251,6 +255,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the distribution limits after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+        end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
         do i = 1, nlay
@@ -279,14 +287,12 @@ program test_mini_cloud_3
         q_v(:,:) = max(q(:,1:nsp), 1e-30_dp)
         q_0(:) = max(q(:,nsp+1), 1e-30_dp)
         q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-30_dp)
-        q_2(:) = max(q(:,2*nsp+2), 1e-30_dp)
-
-        !$omp parallel do default(shared), private(i), schedule(dynamic)
+        q_2(:) = max(q(:,2*nsp+2), q2_floor)
+        !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-          !! Calculate the opacity at the wavelength grid
-          call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
         end do
-        !$omp end parallel do
+
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
@@ -321,7 +327,7 @@ program test_mini_cloud_3
 
         call progress_update(n, n_it, time, maxval(del(:)/t_step), width=100)
 
-        if ((end .eqv. .True.) .and. (n > int(1e5))) then
+        if ((end .eqv. .True.) .and. (n > int(1e5_dp))) then
           print*, 'exit: ', n, n_it, end
           exit
         end if
@@ -337,6 +343,13 @@ program test_mini_cloud_3
       end do
 
       !! mini-cloud test output
+      !! Find the opacity of the final state
+      !$omp parallel do default(shared), private(i), schedule(dynamic)
+      do i = 1, nlay
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+      end do
+      !$omp end parallel do
+
       call output(n, time, nlay)
 
     case(3)
@@ -352,7 +365,7 @@ program test_mini_cloud_3
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
       !! Wavelengths to calculate opacity
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
@@ -442,6 +455,7 @@ program test_mini_cloud_3
       !! Lower mass mixing ratio boundary conditions for vapour + cloud (VMR taken from Asplund et al. 2001)
       !! Assume cloud = zero boundary condition (all evaporated)
       q0(:) = 1e-30_dp
+      q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 9.33e-8_dp * mol_w_v(1)/mu(nlay)
       q0(2) = 2.69e-6_dp * mol_w_v(2)/mu(nlay)
       q0(3) = 2.88e-5_dp * mol_w_v(3)/mu(nlay)
@@ -488,6 +502,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the distribution limits after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+        end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -508,6 +526,10 @@ program test_mini_cloud_3
         q_0(:) = q(:,nsp+1)
         q_1(:,:) = q(:,nsp+2:2*nsp+1)
         q_2(:) = q(:,2*nsp+2)
+        !! Keep q_2 within the distribution limits after transport
+        do i = 1, nlay
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+        end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
         do i = 1, nlay
@@ -536,15 +558,13 @@ program test_mini_cloud_3
         q_v(:,:) = max(q(:,1:nsp),1e-30_dp)
         q_0(:) = max(q(:,nsp+1),1e-30_dp)
         q_1(:,:) = max(q(:,nsp+2:2*nsp+1),1e-30_dp)
-        q_2(:) = max(q(:,2*nsp+2),1e-30_dp)
-
-
-        !$omp parallel do default(shared), private(i), schedule(dynamic)
+        q_2(:) = max(q(:,2*nsp+2), q2_floor)
+        !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-            !! Calculate the opacity at the wavelength grid
-          call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
         end do
-        !$omp end parallel do
+
+
 
         do i = 1, nlay
           !! Total condensed mass
@@ -584,7 +604,7 @@ program test_mini_cloud_3
 
         call progress_update(n, n_it, time, maxval(del(:)/t_step), width=100)
 
-        if ((end .eqv. .True.) .and. (n > int(1e5))) then
+        if ((end .eqv. .True.) .and. (n > int(1e5_dp))) then
           print*, 'exit: ', n, n_it, end
           !exit
         end if
@@ -599,6 +619,13 @@ program test_mini_cloud_3
       end do
 
       !! mini-cloud test output
+      !! Find the opacity of the final state
+      !$omp parallel do default(shared), private(i), schedule(dynamic)
+      do i = 1, nlay
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+      end do
+      !$omp end parallel do
+
       call output(n, time, nlay)
 
     case default 

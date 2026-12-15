@@ -8,7 +8,6 @@ module mini_cloud_vf_num_mod
   real(dp), parameter :: kb = 1.380649e-16_dp
   real(dp), parameter :: R_gas = 8.31446261815324e7_dp
   real(dp), parameter :: amu = 1.66053906892e-24_dp
-  real(dp), parameter :: third = 1.0_dp/3.0_dp
 
   real(dp), parameter :: r_seed = 1.0e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
@@ -17,9 +16,32 @@ module mini_cloud_vf_num_mod
   real(dp), parameter :: tiny_pos = 1.0e-300_dp
   real(dp), parameter :: N_c_min = 1.0e-20_dp
   real(dp), parameter :: rho_c_min = 1.0e-40_dp
-  real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
+  real(dp), parameter :: q_active = 2.0e-30_dp   ! Minimum q_1 for clouds
 
-  integer, parameter :: nq_gl = 32
+  !! Gauss-Legendre nodes and weights
+  integer, parameter :: nq = 20
+  real(dp), parameter :: gl_x(nq) = [ &
+    & -9.93128599185094885e-01_dp, -9.63971927277913809e-01_dp, &
+    & -9.12234428251325946e-01_dp, -8.39116971822218782e-01_dp, &
+    & -7.46331906460150796e-01_dp, -6.36053680726515025e-01_dp, &
+    & -5.10867001950827126e-01_dp, -3.73706088715419549e-01_dp, &
+    & -2.27785851141645068e-01_dp, -7.65265211334973383e-02_dp, &
+    &  7.65265211334973383e-02_dp,  2.27785851141645068e-01_dp, &
+    &  3.73706088715419549e-01_dp,  5.10867001950827126e-01_dp, &
+    &  6.36053680726515025e-01_dp,  7.46331906460150796e-01_dp, &
+    &  8.39116971822218782e-01_dp,  9.12234428251325946e-01_dp, &
+    &  9.63971927277913809e-01_dp,  9.93128599185094885e-01_dp ]
+  real(dp), parameter :: gl_w(nq) = [ &
+    &  1.76140071391527528e-02_dp,  4.06014298003861199e-02_dp, &
+    &  6.26720483341090540e-02_dp,  8.32767415767047409e-02_dp, &
+    &  1.01930119817240497e-01_dp,  1.18194531961518329e-01_dp, &
+    &  1.31688638449176554e-01_dp,  1.42096109318382041e-01_dp, &
+    &  1.49172986472603825e-01_dp,  1.52753387130725893e-01_dp, &
+    &  1.52753387130725893e-01_dp,  1.49172986472603825e-01_dp, &
+    &  1.42096109318382041e-01_dp,  1.31688638449176554e-01_dp, &
+    &  1.18194531961518329e-01_dp,  1.01930119817240497e-01_dp, &
+    &  8.32767415767047409e-02_dp,  6.26720483341090540e-02_dp, &
+    &  4.06014298003861199e-02_dp,  1.76140071391527528e-02_dp ]
 
   real(dp), parameter :: d_OH = 3.06e-8_dp, LJ_OH = 100.0_dp * kb, molg_OH = 17.00734_dp
   real(dp), parameter :: d_H2 = 2.827e-8_dp, LJ_H2 = 59.7_dp * kb, molg_H2 = 2.01588_dp
@@ -41,7 +63,7 @@ module mini_cloud_vf_num_mod
 
   public :: mini_cloud_vf
   private :: eta_construct, gamma_moment_velocities, terminal_velocity_particle
-  private :: generalized_laguerre_rule, implicit_ql
+  private :: digamma, trigamma
 
 contains
 
@@ -78,6 +100,12 @@ contains
     allocate(VMR_bg(n_bg))
     VMR_bg(:) = bg_VMR_in(:)
 
+    !! Zero velocity if little amount of clouds
+    if ((sum(q_1(:)) <= q_active) .or. (q_0*nd_atm <= N_c_min) .or. (sum(q_1(:)*rho) <= rho_c_min)) then
+      v_f(:) = 0.0_dp
+      return
+    end if
+
     call eta_construct(n_bg, sp_bg, VMR_bg, T, eta)
     if (eta <= 0.0_dp .or. rho <= 0.0_dp) then
       call cleanup_local(VMR_bg)
@@ -99,13 +127,13 @@ contains
     end if
 
     rho_c_t = max(rho_c_t, N_c*m_seed)
-    Z_c_t = max(q_2*rho**2, rho_c_t**2/N_c)
+    Z_c_t = max(q_2*rho, rho_c_t**2/N_c)
 
     m_c = max(rho_c_t/N_c, m_seed)
 
     V_tot = sum(rho_c(:)/rho_d(:))
     if (V_tot > 0.0_dp) then
-      rho_d_m = rho_c_t/V_tot
+      rho_d_m = sum(rho_c(:))/V_tot ! Use unfloored mass
     else
       rho_d_m = rho_d(1)
     end if
@@ -116,7 +144,7 @@ contains
     nu = min(nu, 100.0_dp)
     lam = m_c/nu
 
-    call gamma_moment_velocities(nu, lam, rho_d_m, rho, eta, mfp, grav, v_f)
+    call gamma_moment_velocities(nu, lam, m_seed, rho_d_m, rho, eta, mfp, grav, v_f)
 
     call cleanup_local(VMR_bg)
 
@@ -134,160 +162,96 @@ contains
 
   end subroutine mini_cloud_vf
 
-  subroutine gamma_moment_velocities(nu, lam, rho_d_m, rho, eta, mfp, grav, v_f)
+  !! Moment weighted settling velocities for the truncated gamma distribution
+  subroutine gamma_moment_velocities(nu, lam, m_seed, rho_d_m, rho, eta, mfp, grav, v_f)
     implicit none
 
-    real(dp), intent(in) :: nu, lam, rho_d_m, rho, eta, mfp, grav
+    real(dp), intent(in) :: nu, lam, m_seed, rho_d_m, rho, eta, mfp, grav
     real(dp), dimension(:), intent(out) :: v_f
 
     integer :: iq, k
-    real(dp) :: x, m, r, v
-    real(dp) :: velocity_sum
-    real(dp), dimension(nq_gl) :: nodes, weights
+    real(dp) :: a, u_lo, u_hi, hw, mid, wt, wsum, vsum, lw_max
+    real(dp) :: delta_rho, v_st, c_R, lg5_min, lr3, g5
+    real(dp), dimension(nq) :: uq, lw
 
     v_f(:) = v_floor
 
-    ! Multiplication of a Gamma(nu,lambda) number distribution by m**k,
-    ! followed by normalization, gives Gamma(nu+k,lambda).  Generate a
-    ! generalized Gauss-Laguerre rule for each shifted shape so its nodes
-    ! follow the part of the distribution relevant to that moment.
-    do k = 0, min(2, size(v_f)-1)
-      call generalized_laguerre_rule(nq_gl, nu + real(k,dp) - 1.0_dp, nodes, weights)
-      velocity_sum = 0.0_dp
+    !! Constants for the settling velocity
+    delta_rho = max(rho_d_m - rho, 0.0_dp)
+    v_st = (2.0_dp*grav*delta_rho)/max(9.0_dp*eta, tiny_pos)
+    c_R = ((0.45_dp*grav*rho*delta_rho)/max(54.0_dp*eta**2, tiny_pos))**0.4_dp
+    lg5_min = log(r_num_min)/5.0_dp
+    lr3 = log((3.0_dp*lam)/(4.0_dp*pi*rho_d_m))
 
-      do iq = 1, nq_gl
-        x = nodes(iq)
-        m = max(lam*x, tiny_pos)
-        r = max(((3.0_dp*m)/(4.0_dp*pi*rho_d_m))**third, r_num_min)
-        v = terminal_velocity_particle(r, rho_d_m, rho, eta, mfp, grav)
-        velocity_sum = velocity_sum + weights(iq)*v
+    do k = 0, min(2, size(v_f)-1)
+      a = nu + real(k,dp)
+      u_lo = max(log(m_seed/lam), digamma(a) - 6.0_dp*sqrt(trigamma(a)))
+      u_hi = log(a + 7.0_dp*sqrt(a) + 15.0_dp)
+      hw = 0.5_dp*(u_hi - u_lo)
+      mid = 0.5_dp*(u_hi + u_lo)
+
+      !! Log weights, normalised to avoid overflow
+      uq(:) = hw*gl_x(:) + mid
+      lw(:) = a*uq(:) - exp(uq(:))
+      lw_max = maxval(lw)
+
+      wsum = 0.0_dp
+      vsum = 0.0_dp
+      do iq = 1, nq
+        g5 = exp(max((lr3 + uq(iq))/15.0_dp, lg5_min))
+        wt = gl_w(iq)*exp(lw(iq) - lw_max)
+        wsum = wsum + wt
+        vsum = vsum + wt*terminal_velocity_particle(g5, v_st, c_R, mfp)
       end do
 
-      v_f(k+1) = max(velocity_sum, v_floor)
+      v_f(k+1) = max(vsum/wsum, v_floor)
     end do
 
   end subroutine gamma_moment_velocities
 
-  subroutine generalized_laguerre_rule(n, alpha, nodes, weights)
-    ! Golub-Welsch construction for the normalized weight
-    ! x**alpha exp(-x)/Gamma(alpha+1), alpha > -1.
+  !! Digamma function
+  pure real(dp) function digamma(a_in) result(psi)
     implicit none
-    integer, intent(in) :: n
-    real(dp), intent(in) :: alpha
-    real(dp), dimension(n), intent(out) :: nodes, weights
-    real(dp), dimension(n) :: offdiag, first_row
-    integer :: i
-
-    do i = 1, n
-      nodes(i) = 2.0_dp*real(i,dp) - 1.0_dp + alpha
+    real(dp), intent(in) :: a_in
+    real(dp) :: a, f
+    a = a_in
+    psi = 0.0_dp
+    do while (a < 6.0_dp)
+      psi = psi - 1.0_dp/a
+      a = a + 1.0_dp
     end do
-    do i = 1, n-1
-      offdiag(i) = sqrt(real(i,dp)*(real(i,dp) + alpha))
-    end do
-    offdiag(n) = 0.0_dp
+    f = 1.0_dp/(a*a)
+    psi = psi + log(a) - 0.5_dp/a - f*(1.0_dp/12.0_dp - f*(1.0_dp/120.0_dp - f*(1.0_dp/252.0_dp)))
+  end function digamma
 
-    first_row(:) = 0.0_dp
-    first_row(1) = 1.0_dp
-    call implicit_ql(n, nodes, offdiag, first_row)
-    weights(:) = first_row(:)**2
-    weights(:) = weights(:)/sum(weights(:))
-  end subroutine generalized_laguerre_rule
-
-  subroutine implicit_ql(n, diagonal, offdiag, transform)
-    ! Implicit QL eigensolver for a real symmetric tridiagonal matrix.
-    ! transform is premultiplied by the accumulated eigenvectors.
+  !! Trigamma function
+  pure real(dp) function trigamma(a_in) result(psi1)
     implicit none
-    integer, intent(in) :: n
-    real(dp), dimension(n), intent(inout) :: diagonal, offdiag, transform
-    integer :: i, iteration, k, l, m
-    real(dp) :: b, c, f, g, p, r, s, tmp
-
-    do l = 1, n
-      iteration = 0
-      do
-        do m = l, n
-          if (m == n) exit
-          if (abs(offdiag(m)) <= epsilon(1.0_dp) * &
-              (abs(diagonal(m)) + abs(diagonal(m+1)))) exit
-        end do
-        if (m == l) exit
-        iteration = iteration + 1
-        if (iteration > 60) error stop 'generalized Laguerre eigensolver did not converge'
-
-        g = (diagonal(l+1) - diagonal(l))/(2.0_dp*offdiag(l))
-        r = sqrt(g*g + 1.0_dp)
-        g = diagonal(m) - diagonal(l) + offdiag(l)/(g + sign(r,g))
-        s = 1.0_dp
-        c = 1.0_dp
-        p = 0.0_dp
-
-        do i = m-1, l, -1
-          f = s*offdiag(i)
-          b = c*offdiag(i)
-          if (abs(g) <= abs(f)) then
-            c = g/f
-            r = sqrt(c*c + 1.0_dp)
-            offdiag(i+1) = f*r
-            s = 1.0_dp/r
-            c = c*s
-          else
-            s = f/g
-            r = sqrt(s*s + 1.0_dp)
-            offdiag(i+1) = g*r
-            c = 1.0_dp/r
-            s = s*c
-          end if
-          g = diagonal(i+1) - p
-          r = (diagonal(i) - g)*s + 2.0_dp*c*b
-          p = s*r
-          diagonal(i+1) = g + p
-          g = c*r - b
-          f = transform(i+1)
-          transform(i+1) = s*transform(i) + c*f
-          transform(i) = c*transform(i) - s*f
-        end do
-        diagonal(l) = diagonal(l) - p
-        offdiag(l) = g
-        offdiag(m) = 0.0_dp
-      end do
+    real(dp), intent(in) :: a_in
+    real(dp) :: a, f
+    a = a_in
+    psi1 = 0.0_dp
+    do while (a < 6.0_dp)
+      psi1 = psi1 + 1.0_dp/(a*a)
+      a = a + 1.0_dp
     end do
+    f = 1.0_dp/(a*a)
+    psi1 = psi1 + 1.0_dp/a + 0.5_dp*f + f/a*(1.0_dp/6.0_dp - f*(1.0_dp/30.0_dp - f*(1.0_dp/42.0_dp)))
+  end function trigamma
 
-    do i = 1, n-1
-      k = i
-      p = diagonal(i)
-      do l = i+1, n
-        if (diagonal(l) < p) then
-          k = l
-          p = diagonal(l)
-        end if
-      end do
-      if (k /= i) then
-        diagonal(k) = diagonal(i)
-        diagonal(i) = p
-        tmp = transform(i)
-        transform(i) = transform(k)
-        transform(k) = tmp
-      end if
-    end do
-  end subroutine implicit_ql
-
-  function terminal_velocity_particle(r, rho_d_m, rho, eta, mfp, grav) result(v)
+  !! Settling velocity of a single particle
+  !! g5 = r^(1/5), v_st = Stokes factor, c_R = Reynolds number factor
+  pure real(dp) function terminal_velocity_particle(g5, v_st, c_R, mfp) result(v)
     implicit none
 
-    real(dp), intent(in) :: r, rho_d_m, rho, eta, mfp, grav
-    real(dp) :: v
-    real(dp) :: Kn, beta, reynolds_fac, delta_rho
+    real(dp), intent(in) :: g5, v_st, c_R, mfp
+    real(dp) :: r, Kn, beta, Rey
 
-    Kn = mfp/max(r, r_num_min)
-    delta_rho = max(rho_d_m - rho, 0.0_dp)
-
-    ! Cunningham slip factor, Jung et al. 2012
+    r = g5**5
+    Kn = mfp/r
     beta = 1.0_dp + Kn*(1.165_dp + 0.480_dp*exp(-1.001_dp/max(Kn, tiny_pos)))
-    reynolds_fac = (1.0_dp + &
-      ((0.45_dp*grav*r**3*rho*delta_rho)/max(54.0_dp*eta**2, tiny_pos))**0.4_dp)**(-1.25_dp)
-
-    v = (2.0_dp*beta*grav*r**2*delta_rho)/max(9.0_dp*eta, tiny_pos) * reynolds_fac
-    v = max(v, v_floor)
+    Rey = 1.0_dp + c_R*g5**6
+    v = max(v_st*r**2*beta/(Rey*sqrt(sqrt(Rey))), v_floor)
 
   end function terminal_velocity_particle
 

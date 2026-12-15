@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Derive and plot latent heat from mini_cloud vapour-pressure fits.
 
-Run with the Miniforge Python, for example:
+For example:
 
-    /Users/gl20y334/miniforge3/bin/python tools/latent_heat_from_pvap.py
-    /Users/gl20y334/miniforge3/bin/python tools/latent_heat_from_pvap.py --species TiO2 H2O CO2 --tmin 50 --tmax 2000
+    python tools/latent_heat_from_pvap.py
+    python tools/latent_heat_from_pvap.py --species TiO2 H2O CO2 --tmin 50 --tmax 2000
 
 The full expression is calculated from Clausius-Clapeyron:
 

@@ -51,11 +51,11 @@ module mini_cloud_vf_mod
     real(dp), intent(out) :: v_f
 
     integer :: n_bg
-    real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta, cT
+    real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta
     real(dp), allocatable, dimension(:) :: VMR_bg
-    real(dp) :: N_c, rho_c, m_c, r_c, Kn, Kn_b, beta, vf_s, vf_e, fx, m_seed, delta_rho
+    real(dp) :: N_c, rho_c, m_c, r_c, Kn, beta, m_seed, delta_rho
     real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-40_dp
-    real(dp), parameter :: q_active = 2.0e-30_dp   ! condensed-mass (q_1) activity threshold, 2x the 1e-30 tracer floor. q_0 is not tested: mass with q_0 at the floor must still settle
+    real(dp), parameter :: q_active = 2.0e-30_dp   ! Minimum q_1 for clouds
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
@@ -63,12 +63,6 @@ module mini_cloud_vf_mod
 
     !! Number density [cm-3] of layer
     nd_atm = p/(kb*T)  
-
-    !! Zero velocity if little amount of clouds
-    ! if (q_0*nd_atm < 1e-10_dp) then
-    !   v_f = 1.0e-10_dp
-    !   return
-    ! end if
 
     n_bg = size(bg_VMR_in)
     allocate(VMR_bg(n_bg))
@@ -83,8 +77,11 @@ module mini_cloud_vf_mod
     !! Mass density of layer
     rho = (p*mu*amu)/(kb * T) ! Mass density [g cm-3]
 
-    !! Thermal velocity
-    cT = sqrt((2.0_dp * kb * T) / (mu * amu))
+    !! Zero velocity if little amount of clouds
+    if ((q_1 <= q_active) .or. (q_0*nd_atm <= N_c_min) .or. (q_1*rho <= rho_c_min)) then
+      v_f = 0.0_dp
+      return
+    end if
 
     !! Calculate dynamical viscosity for this layer - do square root mixing law from Rosner 2012
     call eta_construct(n_bg, sp_bg, VMR_bg, T, eta)
@@ -112,30 +109,19 @@ module mini_cloud_vf_mod
 
     !! Mass weighted mean radius of particle
     r_c = max(((3.0_dp*m_c)/(4.0_dp*pi*rho_d))**(third), r_seed)
-    r_c = min(r_c,1e-2_dp)
 
     !! Knudsen number
     Kn = mfp/r_c
-    Kn_b = min(Kn, 100.0_dp) ! Avoid large Kn numbers where beta is invalid
 
     !! Cunningham slip factor (Jung et al. 2012)
-    beta = 1.0_dp + Kn_b*(1.165_dp + 0.480_dp * exp(-1.001_dp/Kn_b))
+    beta = 1.0_dp + Kn*(1.165_dp + 0.480_dp * exp(-1.001_dp/Kn))
 
     delta_rho = max(rho_d - rho, 0.0_dp)
 
-    !! Settling velocity (Stokes regime)
-    vf_s = (2.0_dp * beta * grav * r_c**2 * delta_rho)/(9.0_dp * eta) &
+    !! Settling velocity with Reynolds number correction
+    v_f = (2.0_dp * beta * grav * r_c**2 * delta_rho)/(9.0_dp * eta) &
      & * (1.0_dp &
      & + ((0.45_dp*grav*r_c**3*rho*delta_rho)/(54.0_dp*eta**2))**(0.4_dp))**(-1.25_dp)
-
-    !! Settling velocity (Epstein regime)
-    vf_e = (sqrt(pi)*grav*delta_rho*r_c)/(2.0_dp*cT*rho)
-
-    !! tanh interpolation function
-    fx = 0.5_dp * (1.0_dp - tanh(2.0_dp*log10(Kn)))
-
-    !! Interpolation for settling velocity
-    v_f = fx*vf_s + (1.0_dp - fx)*vf_e
     v_f = max(v_f, 1.0e-30_dp)
 
     deallocate(d_g, LJ_g, molg_g, eta_g)
@@ -240,7 +226,7 @@ module mini_cloud_vf_mod
     eta_out = 0.0_dp
     do i = 1, n_bg
       do j = 1, n_bg
-        Eij = ((2.0_dp*sqrt(molg_g(i)*molg_g(j)))/(molg_g(i) + molg_g(j)))**0.375
+        Eij = ((2.0_dp*sqrt(molg_g(i)*molg_g(j)))/(molg_g(i) + molg_g(j)))**0.375_dp
         part = (y(i)*y(j))/(sqrt(eta_g(i)*eta_g(j))) * Eij
         eta_out = eta_out + part
       end do

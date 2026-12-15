@@ -3,12 +3,13 @@ module gamma_func_mod
   implicit none
 
   integer, parameter :: dp = real64
-  real(dp), parameter :: TOL  = 1.0e-9_dp
+  real(dp), parameter :: TOL  = 1.0e-15_dp
   real(dp), parameter :: TINY = 1.0e-300_dp  ! guard for divisions
   integer,  parameter :: ITMAX = 100000
 
-  public  :: up_inc_gam           ! unregularized upper Γ(a,x)
-  private ::  gamma_p, gamma_q, series_p, cf_q
+  public  :: up_inc_gam           ! unregularized upper Γ(a,x), a > 0
+  public  :: up_inc_gam_xa        ! unregularized upper Γ(a,x), a > -1, x > 0
+  private ::  gamma_p, gamma_q, series_p, cf_q, cf_lentz
 
 contains
 
@@ -97,10 +98,62 @@ contains
     P = exp(ax) * sum
   end function series_p
 
+  function up_inc_gam_xa(a, x, lx, xa, emx) result(Gu)
+    !! Upper incomplete gamma function Γ(a,x), for x > 0 and a > -1
+    !! lx = ln(x), xa = x^a, emx = e^(-x)
+    real(dp), intent(in) :: a, x, lx, xa, emx
+    real(dp) :: Gu
+    real(dp) :: g1, ex, term, ssum, lg, z
+    integer :: n
+    real(dp), parameter :: euler = 0.57721566490153286_dp
+    !! Series coefficients of (Γ(1+a) - 1)/a
+    real(dp), parameter :: c2 = 0.98905599532797256_dp
+    real(dp), parameter :: c3 = -0.90747907608088629_dp
+    real(dp), parameter :: c4 = 0.98172808683440019_dp
+
+    if (x <= 0.0_dp .or. a <= -1.0_dp) then
+      error stop 'up_inc_gam_xa: requires x > 0 and a > -1'
+    end if
+
+    if (x >= a + 1.0_dp) then
+      Gu = xa*emx*max(cf_lentz(a, x), TINY)
+    else if (a < 1.0_dp) then
+      !! Series expansion
+      term = 1.0_dp
+      ssum = 0.0_dp
+      do n = 1, ITMAX
+        term = -term*x/real(n, dp)
+        ssum = ssum + term/(a + real(n, dp))
+        if (abs(term) < TOL*abs(ssum)) exit
+      end do
+      if (abs(a) < 1.0e-4_dp) then
+        !! Small a limit
+        g1 = -euler + a*(c2 + a*(c3 + a*c4))
+        z = a*lx
+        ex = lx * (1.0_dp + z/2.0_dp*(1.0_dp + z/3.0_dp*(1.0_dp + z/4.0_dp*(1.0_dp + z/5.0_dp))))
+        Gu = max(g1 - ex - xa*ssum, TINY)
+      else
+        Gu = max((gamma(1.0_dp + a) - xa)/a - xa*ssum, TINY)
+      end if
+    else
+      lg = log_gamma(a)
+      Gu = exp(lg)*max(1.0_dp - series_p(a, x, a*lx - x - lg), TINY)
+    end if
+
+  end function up_inc_gam_xa
+
   pure function cf_q(a, x, ax) result(Q)
     !! Modified Lentz continued fraction for Q(a,x), using ax as above
     real(dp), intent(in) :: a, x, ax
     real(dp) :: Q
+
+    Q = exp(ax) * cf_lentz(a, x)
+
+  end function cf_q
+
+  pure function cf_lentz(a, x) result(f)
+    !! Continued fraction, Γ(a,x) = x^a e^-x f
+    real(dp), intent(in) :: a, x
     real(dp) :: b, c, d, f, delta, an
     integer  :: n
 
@@ -123,7 +176,6 @@ contains
       if (n > ITMAX) exit
     end do
 
-    Q = exp(ax) * f
-  end function cf_q
+  end function cf_lentz
 
 end module gamma_func_mod

@@ -14,8 +14,8 @@ module vert_diff_imp_mod
   ! THETA = 1.0_dp -> Backward Euler (L-stable)
   real(dp), parameter :: THETA  = 0.5_dp
 
+  private
   public  :: vert_diff_imp
-  private :: harm_mean, tridiag_factor, tridiag_solve_fact
 
 contains
 

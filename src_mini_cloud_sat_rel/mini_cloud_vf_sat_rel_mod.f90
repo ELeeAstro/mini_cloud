@@ -26,19 +26,7 @@ module mini_cloud_vf_sat_rel_mod
   real(dp), parameter :: d_HCN = 3.630e-8_dp, LJ_HCN = 569.1_dp * kb, molg_HCN = 27.0253_dp
   real(dp), parameter :: d_He = 2.511e-8_dp, LJ_He = 10.22_dp * kb, molg_He = 4.002602_dp
 
-  !! Gauss-Hermite quadrature (over the standardised normal weight
-  !! exp(-x**2)) averages the settling velocity over a lognormal size
-  !! distribution (dist == 1). Unlike the Gauss-Laguerre case below, r as a
-  !! function of the Hermite variable x is exponential
-  !! (r = r_med*exp(sqrt(2)*log(sigma)*x)), not polynomial, so the extra
-  !! r**3 volume weighting cannot be absorbed exactly into the quadrature
-  !! order the way it can for the gamma distribution - the whole scheme is
-  !! only an approximation, and testing against a dense reference integral
-  !! showed 8 points left a ~2.6% error for this settling velocity law. 16
-  !! points (matching established Mie-scattering practice for the same
-  !! lognormal transform) reduces that to below 1e-6. Nodes/weights are
-  !! universal constants (independent of sigma), so they are solved for
-  !! once per thread and cached rather than recomputed every call.
+  !! Gauss-Hermite quadrature for the lognormal distribution (dist == 1)
   real(dp), parameter :: sqrt2 = sqrt(2.0_dp)
   integer, parameter :: n_gh = 16
 
@@ -46,14 +34,8 @@ module mini_cloud_vf_sat_rel_mod
   logical, save :: gh_initialized = .false.
   !$omp threadprivate(gh_x_cached, gh_w_cached, gh_initialized)
 
-  !! Cached 8-point generalized Gauss-Laguerre quadrature nodes/weights for
-  !! the gamma size distribution (dist == 2). Unlike the Hermite case above,
-  !! these depend on the distribution shape parameter A (derived from
-  !! sigma), so they cannot be fixed parameters - but sigma is normally the
-  !! same prescribed value on every call within a run, so it is cheaper to
-  !! cache the last-computed nodes/weights and only rebuild them when sigma
-  !! actually changes, rather than re-solving the eigenproblem every call.
-  !! One cache per OpenMP thread avoids threads clobbering each other's state.
+  !! Gauss-Laguerre quadrature for the gamma distribution (dist == 2)
+  !! Recalculated when sigma changes
   real(dp), save :: gl_sigma_cached = -1.0_dp
   real(dp), save :: gl_A_cached = 0.0_dp
   real(dp), dimension(8), save :: gl_x_cached, gl_w_cached
@@ -105,8 +87,7 @@ module mini_cloud_vf_sat_rel_mod
     !! Net settling velocity for the prescribed particle size distribution.
     if (dist == 1) then
       ! Lognormal distribution - r_med is median particle size and sigma the geometric std. dev.
-      ! Volume-weighted mean settling velocity via n_gh-point Gauss-Hermite
-      ! quadrature over the lognormal size distribution.
+      ! Volume weighted mean settling velocity
       if (.not. gh_initialized) then
         call gauss_hermite_nodes(n_gh, gh_x_cached, gh_w_cached)
         gh_initialized = .true.
@@ -123,17 +104,7 @@ module mini_cloud_vf_sat_rel_mod
       vf_s = numerator / max(denominator, tiny(denominator))
     else if (dist == 2) then
       ! Gamma distribution - r_med is now the number weighted radius and sigma is related to the trigamma function.
-      ! Volume-weighted mean settling velocity via 8-point generalized
-      ! Gauss-Laguerre quadrature over the Gamma(A,B) size distribution,
-      ! i.e. number density n(r) ~ r**(A-1) * exp(-B*r). The r**3 volume
-      ! weighting is absorbed directly into the quadrature weight (nodes
-      ! built for shape A+2 rather than A-1, so the weight matches
-      ! r**(A-1) * r**3 = r**(A+2)) instead of being multiplied in
-      ! afterwards - this uses the full polynomial-exactness budget of the
-      ! quadrature on the settling velocity itself and is measurably more
-      ! accurate at fixed node count. Nodes/weights only depend on sigma
-      ! (via A), so they are cached and only rebuilt when sigma changes
-      ! from the previous call on this thread.
+      ! Volume weighted mean settling velocity, r^3 is included in the quadrature weight
       if (sigma /= gl_sigma_cached) then
         gl_A_cached = inv_trigamma_pos(log(sigma)**2)
         call gauss_laguerre_nodes(gl_A_cached + 2.0_dp, gl_x_cached, gl_w_cached)
@@ -178,13 +149,8 @@ module mini_cloud_vf_sat_rel_mod
 
   end function single_particle_settling
 
-  !! n-point Gauss-Hermite quadrature nodes/weights for the standardised
-  !! weight function exp(-x**2) on (-inf,inf), via the same Golub-Welsch
-  !! approach as gauss_laguerre_nodes below: the Jacobi matrix for
-  !! physicists' Hermite polynomials has zero diagonal and off-diagonal
-  !! b_k = sqrt(k/2). Unlike the Laguerre case, this Jacobi matrix does not
-  !! depend on any distribution parameter, so callers cache the result
-  !! rather than calling this every time.
+  !! Gauss-Hermite nodes and weights (Golub-Welsch)
+  !! Weight function exp(-x^2)
   pure subroutine gauss_hermite_nodes(n, x, w)
     implicit none
 
@@ -216,14 +182,8 @@ module mini_cloud_vf_sat_rel_mod
 
   end subroutine gauss_hermite_nodes
 
-  !! Generalized 8-point Gauss-Laguerre quadrature nodes/weights for the
-  !! weight function x**alpha * exp(-x) on [0,inf). Unlike the
-  !! Gauss-Hermite case above, the Jacobi (tridiagonal) matrix here depends
-  !! on alpha, so nodes/weights must be recomputed whenever the underlying
-  !! distribution shape changes, via eigendecomposition (Golub-Welsch
-  !! algorithm). Weights are returned unnormalized (missing the common
-  !! factor Gamma(alpha+1)); this is sufficient since callers only ever use
-  !! a ratio of weighted sums, in which that constant cancels.
+  !! Generalised 8-point Gauss-Laguerre nodes and weights (Golub-Welsch)
+  !! Weight function x^alpha * exp(-x), weights normalised to 1
   pure subroutine gauss_laguerre_nodes(alpha, x, w)
     implicit none
 
@@ -259,11 +219,8 @@ module mini_cloud_vf_sat_rel_mod
 
   end subroutine gauss_laguerre_nodes
 
-  !! Eigenvalues (ascending) and eigenvectors of a real symmetric tridiagonal
-  !! matrix with diagonal d and off-diagonal e(2:n), via the implicit-shift
-  !! QL algorithm (standard EISPACK TQL2 method). On input z should be the
-  !! identity (or an initial similarity transform); on output its columns
-  !! hold the eigenvectors of the original tridiagonal matrix.
+  !! Eigenvalues and eigenvectors of a symmetric tridiagonal matrix (EISPACK TQL2)
+  !! d = diagonal, e(2:n) = off-diagonal, z = identity matrix on input
   pure subroutine tridiag_eigen(n, d, e, z)
     implicit none
 
@@ -501,7 +458,7 @@ module mini_cloud_vf_sat_rel_mod
     eta_out = 0.0_dp
     do i = 1, n_bg
       do j = 1, n_bg
-        Eij = ((2.0_dp*sqrt(molg_g(i)*molg_g(j)))/(molg_g(i) + molg_g(j)))**0.375
+        Eij = ((2.0_dp*sqrt(molg_g(i)*molg_g(j)))/(molg_g(i) + molg_g(j)))**0.375_dp
         part = (y(i)*y(j))/(sqrt(eta_g(i)*eta_g(j))) * Eij
         eta_out = eta_out + part
       end do

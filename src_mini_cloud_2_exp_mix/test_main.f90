@@ -3,7 +3,6 @@ program test_mini_cloud_2
   use mini_cloud_2_exp_mix_mod, only : mini_cloud_2_exp_mix
   use mini_cloud_vf_mod, only : mini_cloud_vf
   use mini_cloud_opac_mie_mod, only : opac_mie
-  use vert_diff_exp_mod, only : vert_diff_exp
   use vert_adv_exp_mod, only : vert_adv_exp
   use vert_adv_csl_mass_mod, only : vert_adv_csl_mass
   use vert_diff_imp_mod, only : vert_diff_imp
@@ -17,7 +16,7 @@ program test_mini_cloud_2
 
   real(dp), parameter :: pi = 4.0_dp * atan(1.0_dp)
   real(dp), parameter :: kb = 1.380649e-16_dp ! erg K^-1 - Boltzmann's constant
-  real(dp), parameter :: amu = 1.66053906660e-24_dp ! g - Atomic mass unit
+  real(dp), parameter :: amu = 1.66053906892e-24_dp ! g - Atomic mass unit
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
 
@@ -52,7 +51,7 @@ program test_mini_cloud_2
   t_step = 100.0_dp
 
   !! Number of iterations
-  n_it = 10000
+  n_it = 100000
 
   !! Start time
   time = 6840.0_dp
@@ -75,7 +74,7 @@ program test_mini_cloud_2
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
       !! Wavelengths to calculate opacity
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
@@ -138,6 +137,12 @@ program test_mini_cloud_2
       !! Assume constant Kzz [cm2 s-1]
       Kzz(:) = 1e8_dp
 
+      !! Approx [M/H] log10 Solar metallicity of atmosphere
+      met = 0.0_dp
+
+      !! Heat capacity of atmosphere [J kg-1 K-1]
+      cp(:) = 1.3e4_dp
+
       !! Print T-p-Kzz profile
       print*, 'i, pl [bar], T[k], Kzz [cm2 s-1]'
       do i = 1, nlay
@@ -165,14 +170,14 @@ program test_mini_cloud_2
       !! Assumed condensate species
       allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nsp))
       sp = (/'KCl', 'ZnS'/)
-      rho_d = (/1.99_dp, 3.9_dp/)
+      rho_d = (/1.99_dp, 4.09_dp/)
       mol_w_sp = (/74.5513_dp, 97.4450_dp/)
-      mol_w_v = (/74.5513_dp, 97.4450_dp/)
+      mol_w_v = (/74.5513_dp, 65.38_dp/)   ! key vapour: KCl, Zn
 
       m_seed = V_seed * rho_d(1)
 
       allocate(q_v(nlay,nsp), q_0(nlay), q_1(nlay,nsp), q0(nsp*2+1), q(nlay,nsp*2+1))
-      allocate(r_c(nlay), m_c(nlay), vf(nlay,2), r_c_old(nlay), del(nlay))
+      allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+1), r_c_old(nlay), del(nlay))
 
       q_v(:,:) = 1e-30_dp
       q_0(:) = 1e-30_dp
@@ -192,49 +197,87 @@ program test_mini_cloud_2
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
+          !! Calculate settling velocity for this layer
+          call mini_cloud_vf(Tl(i), pl(i), grav, mu(i), VMR(i,:), rho_d(:), sp_bg, &
+            &  nsp, q_0(i), q_1(i,:), vf(i,1:2))
+            vf(i,3:) = vf(i,2)
+        end do
+        !$omp end parallel do
 
+        !! Combine everything q into a single 2D array for advection and diffusion
+        q(:,1:nsp) = q_v(:,:)
+        q(:,nsp+1) = q_0(:)
+        q(:,nsp+2:) = q_1(:,:)
+
+        !! Vertical advection (settling tracers)
+        if (advection_scheme == ADVECT_CSL_MASS) then
+          call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
+                            vf(:,:), nsp+1, q(:,nsp+1:))
+        else
+          call vert_adv_exp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
+                            vf(:,:), nsp+1, q(:,nsp+1:))
+        end if
+
+        !! Vertical diffusion (diffused tracers)
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nsp*2+1, q(:,:), q0(:))
+
+        q_v(:,:) = q(:,1:nsp)
+        q_0(:) = q(:,nsp+1)
+        q_1(:,:) = q(:,nsp+2:)
+
+        !$omp parallel do default(shared), private(i), schedule(dynamic)
+        do i = 1, nlay
           !! Call mini-cloud and perform integrations for a single layer
           call mini_cloud_2_exp_mix(i, Tl(i), pl(i), grav, mu(i), met, cp(i), VMR(i,:), t_step, sp, sp_bg, & 
             & nsp, q_v(i,:), q_0(i), q_1(i,:), dTdt(i))
-
-          !! Calculate settling velocity for this layer
-          call mini_cloud_vf(Tl(i), pl(i), grav, mu(i), VMR(i,:), rho_d(:), sp_bg, & 
-            &  nsp, q_0(i), q_1(i,:), vf(i,:))
-
-          !! Calculate the opacity at the wavelength grid
-          call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
         end do
         !$omp end parallel do
 
         q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:) * nd_atm(:) / rho(:) ! Make mass ratio for vertical transport
+        q(:,nsp+1) = q_0(:)
+        q(:,nsp+2:) = q_1(:,:)
+
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nsp*2+1, q(:,:), q0(:))
+
+        q_v(:,:) = q(:,1:nsp)
+        q_0(:) = q(:,nsp+1)
+        q_1(:,:) = q(:,nsp+2:)
+
+        !$omp parallel do default(shared), private(i), schedule(dynamic)
+        do i = 1, nlay
+          !! Calculate settling velocity for this layer
+          call mini_cloud_vf(Tl(i), pl(i), grav, mu(i), VMR(i,:), rho_d(:), sp_bg, & 
+            &  nsp, q_0(i), q_1(i,:), vf(i,1:2))
+          vf(i,3:) = vf(i,2)
+        end do
+        !$omp end parallel do
+
+        q(:,1:nsp) = q_v(:,:)
+        q(:,nsp+1) = q_0(:)
         q(:,nsp+2:) = q_1(:,:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
-          call vert_adv_csl_mass(nlay, nlev, t_step, mu, grav, Tl, pl, pe, &
-                            vf, nsp+1, q(:,nsp+1:))
+          call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
+                            vf(:,:), nsp+1, q(:,nsp+1:))
         else
-          call vert_adv_exp(nlay, nlev, t_step, mu, grav, Tl, pl, pe, &
-                            vf, nsp+1, q(:,nsp+1:))
+          call vert_adv_exp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
+                            vf(:,:), nsp+1, q(:,nsp+1:))
         end if
 
-        call vert_diff_exp(nlay, nlev, t_step, mu, grav, Tl, pl, pe, Kzz, nsp*2+1, q(:,:), q0(:))
+        q_v(:,:) = max(q(:,1:nsp),1e-30_dp)
+        q_0(:) = max(q(:,nsp+1),1e-30_dp)
+        q_1(:,:) = max(q(:,nsp+2:),1e-30_dp)
 
-        q_v(:,:) = q(:,1:nsp)
-        q_0(:) = q(:,nsp+1) * rho(:) / nd_atm(:) ! Return to number density after vertical transport
-        q_1(:,:) = q(:,nsp+2:)
+
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
           Nc = q_0(i)*nd_atm(i)
 
           !! Mean mass of particle [g]
-          m_c(i) = max(rho_c_tot/Nc,m_seed)
+          m_c(i) = max(rho_c_tot/max(Nc,1.0e-300_dp),m_seed)
 
-          rho_d_mean = 0.0_dp
-          do j = 1, nsp
-            rho_d_mean = rho_d_mean + (q_1(i,j)*rho(i))/rho_c_tot * rho_d(j)
-          end do
+          rho_d_mean = rho_c_tot / sum((q_1(i,:)*rho(i))/rho_d(:))   ! total mass / total material volume
 
           !! Mass weighted mean radius of particle [um]
           r_c(i) = max(((3.0_dp*m_c(i))/(4.0_dp*pi*rho_d_mean))**(1.0_dp/3.0_dp),r_seed) * 1e4_dp
@@ -256,7 +299,7 @@ program test_mini_cloud_2
 
         call progress_update(n, n_it, time, maxval(del(:)/t_step), width=100)
 
-        if ((end .eqv. .True.) .and. (n > int(1e5))) then
+        if ((end .eqv. .True.) .and. (n > int(1e5_dp))) then
           print*, 'exit: ', n, n_it, end
           exit
         end if
@@ -272,6 +315,13 @@ program test_mini_cloud_2
       end do
 
       !! mini-cloud test output
+      !! Find the opacity of the final state
+      !$omp parallel do default(shared), private(i), schedule(dynamic)
+      do i = 1, nlay
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+      end do
+      !$omp end parallel do
+
       call output(n, time, nlay)
 
     case(3)
@@ -287,7 +337,7 @@ program test_mini_cloud_2
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
       !! Wavelengths to calculate opacity
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
@@ -463,12 +513,6 @@ program test_mini_cloud_2
         q_1(:,:) = max(q(:,nsp+2:),1e-30_dp)
 
 
-        !$omp parallel do default(shared), private(i), schedule(dynamic)
-        do i = 1, nlay
-            !! Calculate the opacity at the wavelength grid
-          call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
-        end do
-        !$omp end parallel do
 
         do i = 1, nlay
           !! Total condensed mass
@@ -478,13 +522,10 @@ program test_mini_cloud_2
           Nc = q_0(i)*nd_atm(i)
 
           !! Mean mass of particle [g]
-          m_c(i) = max(rho_c_tot/Nc,m_seed)
+          m_c(i) = max(rho_c_tot/max(Nc,1.0e-300_dp),m_seed)
 
           !! Average bulk density
-          rho_d_mean = 0.0_dp
-          do j = 1, nsp
-            rho_d_mean = rho_d_mean + (q_1(i,j)*rho(i))/rho_c_tot * rho_d(j)
-          end do
+          rho_d_mean = rho_c_tot / sum((q_1(i,:)*rho(i))/rho_d(:))   ! total mass / total material volume
 
           !! Mass weighted mean radius of particle [um]
           r_c(i) = max(((3.0_dp*m_c(i))/(4.0_dp*pi*rho_d_mean))**(1.0_dp/3.0_dp),r_seed) * 1e4_dp
@@ -507,7 +548,7 @@ program test_mini_cloud_2
 
         call progress_update(n, n_it, time, maxval(del(:)/t_step), width=100)
 
-        if ((end .eqv. .True.) .and. (n > int(1e5))) then
+        if ((end .eqv. .True.) .and. (n > int(1e5_dp))) then
           print*, 'exit: ', n, n_it, end
           !exit
         end if
@@ -522,6 +563,13 @@ program test_mini_cloud_2
       end do
 
       !! mini-cloud test output
+      !! Find the opacity of the final state
+      !$omp parallel do default(shared), private(i), schedule(dynamic)
+      do i = 1, nlay
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+      end do
+      !$omp end parallel do
+
       call output(n, time, nlay)
 
     case default 

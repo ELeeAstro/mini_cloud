@@ -8,7 +8,7 @@ module mini_cloud_opac_mie_sat_rel_mod
 
   real(dp), parameter :: pi = 4.0_dp*atan(1.0_dp) ! value of pi
   real(dp), parameter :: kb = 1.380649e-16_dp
-  real(dp), parameter :: amu = 1.66053906660e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
+  real(dp), parameter :: amu = 1.66053906892e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
 
   type nk_table
 
@@ -29,39 +29,20 @@ module mini_cloud_opac_mie_sat_rel_mod
 
   real(dp), parameter :: r_seed = 1e-7_dp
 
-  !! Number of Gauss-Laguerre quadrature points used to integrate the Mie
-  !! efficiencies over the prescribed gamma particle size distribution
-  !! (dist == 2). Validated against a dense reference integral to ~0.1-15%.
+  !! Number of Gauss-Laguerre points for the gamma distribution (dist == 2)
   integer, parameter :: n_quad = 8
 
-  !! Number of points used to integrate the Mie efficiencies over the
-  !! prescribed lognormal particle size distribution (dist == 1), following
-  !! the mini_Mie reference recipe (int_ln_ana_trapz_psd.py): a plain
-  !! composite trapezoidal rule over z in [-5,5], not a fixed-order
-  !! Gauss-Hermite quadrature. This was necessary because Mie efficiencies
-  !! are genuinely oscillatory (real resonance structure, not numerical
-  !! noise) across the size range a lognormal distribution samples - a
-  !! low-order Gauss-Hermite rule (tried at n=8 and n=16) left a ~40-65%
-  !! error that did not shrink with more nodes, since Gauss quadrature
-  !! convergence assumes a smooth integrand. A dense uniform trapezoidal
-  !! rule resolves the oscillations directly and was validated to ~0.5-6.5%
-  !! against a dense reference integral for TiO2 at several wavelengths.
+  !! Number of trapezoidal points for the lognormal distribution (dist == 1)
+  !! Mie efficiencies oscillate with size, so a dense uniform grid is used
   integer, parameter :: n_trapz = 100
 
-  !! Cached, per-species per-wavelength distribution-integrated Mie "shape
-  !! factors", built once by init_opac_mie_sat_rel. r_med and sigma are
-  !! prescribed constants for the whole run, so the quadrature abscissas and
-  !! the Mie efficiencies evaluated there never change - only the local
-  !! number density n_d (from q_c, T, P) varies per call. These arrays are
-  !! already normalised so that, per species j and wavelength l:
-  !!   k_ext_sp(l) = pi * n_d(j) / rho * k_ext_shape(j,l)
-  !!   alb_sp(l)   = sca_shape(j,l) / k_ext_shape(j,l)
-  !!   gg_sp(l)    = gsca_shape(j,l) / sca_shape(j,l)
+  !! Size distribution integrated Mie shape factors for species j and wavelength l
+  !!   k_ext = pi * n_d(j) / rho * k_ext_shape(j,l)
+  !!   alb   = sca_shape(j,l) / k_ext_shape(j,l)
+  !!   gg    = gsca_shape(j,l) / sca_shape(j,l)
   real(dp), allocatable, dimension(:,:), save :: k_ext_shape, sca_shape, gsca_shape
   logical, save :: opac_initialized = .False.
-  ! These precomputed tables are initialized once before the column loop and
-  ! subsequently read by every OpenMP thread.  They must therefore remain
-  ! shared; making them threadprivate leaves worker threads uninitialized.
+  ! Shared between threads, set once by init_opac_mie_sat_rel
 
   public :: init_opac_mie_sat_rel, opac_mie_sat_rel
   private :: locate, linear_log_interp, &
@@ -117,11 +98,8 @@ contains
 
   end subroutine init_opac_mie_sat_rel
 
-  !! Distribution-integrated Mie shape factors for the lognormal size
-  !! distribution, following the mini_Mie reference recipe
-  !! (int_ln_ana_trapz_psd.py): a composite trapezoidal rule over z in
-  !! [-5,5] with n_trapz points, r(z) = r_med*exp(sqrt(2)*log(sigma)*z),
-  !! weighted by exp(-z**2) and r**2 (cross-sectional area).
+  !! Mie shape factors for the lognormal size distribution
+  !! r(z) = r_med*exp(sqrt(2)*log(sigma)*z), z = [-5,5]
   subroutine shape_factors_lognormal(nk_idx, l, wl, r_med, sigma, k_ext_sh, sca_sh, gsca_sh)
     implicit none
 
@@ -136,7 +114,7 @@ contains
 
     call trapz_nodes(n_trapz, -5.0_dp, 5.0_dp, z_tz, w_tz)
 
-    !! Normalised average over a standard-normal weight is (1/sqrt(pi)) * sum(w*f).
+    !! Normalisation of the exp(-z^2) weight
     norm_const = 1.0_dp/sqrt(pi)
     log_sigma = log(sigma)
 
@@ -170,11 +148,7 @@ contains
 
   end subroutine shape_factors_lognormal
 
-  !! Distribution-integrated Mie shape factors for the gamma size
-  !! distribution (r_med is the number-weighted radius, sigma related to
-  !! the trigamma function), via n_quad-point generalized Gauss-Laguerre
-  !! quadrature with the r**2 area weighting embedded in the quadrature
-  !! shape itself (see gauss_laguerre_nodes).
+  !! Mie shape factors for the gamma size distribution
   subroutine shape_factors_gamma(nk_idx, l, wl, r_med, sigma, k_ext_sh, sca_sh, gsca_sh)
     implicit none
 
@@ -189,13 +163,10 @@ contains
 
     A = inv_trigamma_pos(log(sigma)**2)
     B = A/r_med
-    !! Shift the Laguerre shape by +1 so the r**2 area weighting is
-    !! embedded in the quadrature weight itself (matches r**(A-1)*r**2).
+    !! r^2 area weighting is included in the quadrature weight
     call gauss_laguerre_nodes(A + 1.0_dp, q_x, q_w)
 
-    !! Exact analytic normalisation of the r**2-weighted Gamma(A,B)
-    !! average: E[r**2] = A*(A+1)/B**2 (derived from the r**(A-1)*e**(-B*r)
-    !! moments), folded in here since it is fully closed-form.
+    !! <r^2> = A*(A+1)/B^2
     norm_const = A*(A + 1.0_dp)/B**2
 
     N_eff = cmplx(nk(nk_idx)%n(l), nk(nk_idx)%k(l), dp)
@@ -226,12 +197,7 @@ contains
 
   end subroutine shape_factors_gamma
 
-  !! Compute the combined extinction, single-scattering albedo, and
-  !! asymmetry parameter across all condensate species. Extinction is
-  !! additive across species; albedo and asymmetry are scattering-weighted
-  !! averages - both follow directly from summing the (already correctly
-  !! normalised) per-species physical extinction/scattering/asymmetry-
-  !! weighted-scattering coefficients before taking any ratio.
+  !! Opacity, single scattering albedo and asymmetry parameter of all species
   subroutine opac_mie_sat_rel(n_dust, sp, T_in, mu_in, P_in, q_c, r_med, rho_d, sigma, n_wl, wl, k_ext, alb, gg, dist)
     implicit none
 
@@ -244,7 +210,7 @@ contains
     real(dp), dimension(n_wl), intent(out) :: k_ext, alb, gg
 
     integer :: j, l
-    real(dp) :: rho, n_d, scale
+    real(dp) :: rho, n_d, scale, A, B
     real(dp), dimension(n_wl) :: sca_ext, g_sca_ext
 
     if (opac_initialized .eqv. .False.) then
@@ -267,7 +233,10 @@ contains
         n_d = (3.0_dp * q_c(j) * rho)/(4.0_dp*pi*rho_d(j)*r_med(j)**3) * exp(-9.0_dp/2.0_dp * log(sigma)**2)
       else if (dist == 2) then
         ! gamma total number density - r_med is the number weighted particle size
-        n_d = (3.0_dp * q_c(j) * rho)/(4.0_dp*pi*rho_d(j))
+        ! <r^3> = A*(A+1)*(A+2)/B^3
+        A = inv_trigamma_pos(log(sigma)**2)
+        B = A/r_med(j)
+        n_d = (3.0_dp * q_c(j) * rho)/(4.0_dp*pi*rho_d(j)) * B**3/(A*(A + 1.0_dp)*(A + 2.0_dp))
       else
         print*, 'opac_mie_sat_rel invalid dist: ', dist
         stop
@@ -294,13 +263,7 @@ contains
 
   end subroutine opac_mie_sat_rel
 
-  !! Compute the Mie efficiencies for size parameter x and refractive index
-  !! ri via the exact LX-MIE solution (Kitzmann & Heng 2018). Approximate
-  !! regimes (Rayleigh, MADT) are no longer needed: the Q's are now cached
-  !! once per species/wavelength/quadrature-node at init time rather than
-  !! evaluated every layer/timestep, so the extra cost of the exact
-  !! solution at small/large x is paid once, not repeatedly - and it avoids
-  !! the regime-switch kinks that limited quadrature accuracy near x~10.
+  !! Mie efficiencies from LX-MIE (Kitzmann & Heng 2018)
   subroutine mie_efficiencies(x, ri, q_ext, q_sca, q_abs, g)
     implicit none
 
@@ -319,9 +282,7 @@ contains
 
   end subroutine mie_efficiencies
 
-  !! n-point composite trapezoidal rule nodes/weights on a uniform grid
-  !! spanning [a,b] inclusive (endpoints get half weight). Used for the
-  !! lognormal shape-factor integral following the mini_Mie trapz recipe.
+  !! Trapezoidal rule nodes and weights on [a,b]
   pure subroutine trapz_nodes(n, a, b, x, w)
     implicit none
 
@@ -344,11 +305,8 @@ contains
 
   end subroutine trapz_nodes
 
-  !! Generalized n-point Gauss-Laguerre quadrature nodes/weights for the
-  !! weight function x**alpha * exp(-x) on [0,inf), via the same
-  !! Golub-Welsch approach. Weights are returned unnormalized (missing the
-  !! common factor Gamma(alpha+1), which callers must fold in explicitly
-  !! when an absolute - not ratio - quantity is needed).
+  !! Generalised Gauss-Laguerre nodes and weights (Golub-Welsch)
+  !! Weight function x^alpha * exp(-x), weights normalised to 1
   pure subroutine gauss_laguerre_nodes(alpha, x, w)
     implicit none
 
@@ -382,11 +340,8 @@ contains
 
   end subroutine gauss_laguerre_nodes
 
-  !! Eigenvalues (ascending) and eigenvectors of a real symmetric tridiagonal
-  !! matrix with diagonal d and off-diagonal e(2:n), via the implicit-shift
-  !! QL algorithm (standard EISPACK TQL2 method). On input z should be the
-  !! identity (or an initial similarity transform); on output its columns
-  !! hold the eigenvectors of the original tridiagonal matrix.
+  !! Eigenvalues and eigenvectors of a symmetric tridiagonal matrix (EISPACK TQL2)
+  !! d = diagonal, e(2:n) = off-diagonal, z = identity matrix on input
   pure subroutine tridiag_eigen(n, d, e, z)
     implicit none
 
@@ -584,7 +539,7 @@ contains
       nk(idx)%fname = 'TiO2[s].dat'
     case('Al2O3')
       nk(idx)%name = sp
-      nk(idx)%fname = 'Al2O3[s].dat'
+      nk(idx)%fname = 'Al2O3_cryst[s].dat'
     case('Fe')
       nk(idx)%name = sp
       nk(idx)%fname = 'Fe[s].dat'
@@ -593,10 +548,10 @@ contains
       nk(idx)%fname = 'FeO[s].dat'
     case('Mg2SiO4')
       nk(idx)%name = sp
-      nk(idx)%fname = 'Mg2SiO4_amorph[s].dat'
+      nk(idx)%fname = 'Mg2SiO4[s].dat'
     case('MgSiO3')
       nk(idx)%name = sp
-      nk(idx)%fname = 'MgSiO3_amorph[s].dat'
+      nk(idx)%fname = 'MgSiO3[s].dat'
     case('MnS')
       nk(idx)%name = sp
       nk(idx)%fname = 'MnS[s].dat'

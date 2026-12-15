@@ -5,6 +5,7 @@ module vert_adv_exp_mod
 
   ! Numerics (match Python-translated version)
   real(dp), parameter :: TINY  = 1.0e-30_dp      ! denom guard
+  real(dp), parameter :: TINY_SLOPE = 1.0e-300_dp ! Avoid division by zero
   real(dp), parameter :: QMIN  = 1.0e-99_dp      ! positivity floor
   real(dp), parameter :: CFL   = 0.85_dp         ! SSPRK(3,3)
 
@@ -41,7 +42,7 @@ contains
 
     ! time integration buffers
     real(dp), allocatable :: q1(:,:), q2(:,:), rhs(:)
-    real(dp), allocatable :: sigma(:), qR_face(:), F(:)
+    real(dp), allocatable :: sigma(:), wR_face(:), F(:)
 
     ! scalars
     integer :: i, k, n
@@ -58,7 +59,7 @@ contains
     allocate(pl(nlay), pe(nlev), rho(nlay), rho_e(nlev))
     allocate(v_e(nlev,nq), A(nlev,nq))
     allocate(q1(nlay,nq), q2(nlay,nq), rhs(nlay))
-    allocate(sigma(nlay), qR_face(nlay), F(nlev))
+    allocate(sigma(nlay), wR_face(nlay), F(nlev))
 
     ! ---- hydrostatic altitudes (Pa -> dyn/cm^2) ----
     pl = 10.0_dp * pl_in
@@ -103,8 +104,7 @@ contains
     t = 0.0_dp
     do while (t < t_end - T_TOL)
 
-      ! CFL restriction: take minimum over all outflow faces and tracers,
-      ! including the open bottom boundary.
+      ! CFL restriction: take minimum over all outflow faces and tracers.
       dt_max = t_end - t
       do n = 1, nq
         do k = 2, nlev
@@ -114,12 +114,8 @@ contains
         end do
       end do
 
-      if (dt_max < 1e-12_dp) then
-        do k = 1, nlay
-          print*, k, vf(k,:)
-        end do
-        stop
-      end if
+      ! Stop if the timestep is zero or NaN
+      if (.not. (dt_max > 0.0_dp)) error stop 'vert_adv_exp: non-positive or NaN time step'
 
       remaining = t_end - t
       dt = min(dt_max, remaining)
@@ -127,8 +123,8 @@ contains
 
       ! ===== Stage 1: q1 = q + dt*L(q) for ALL tracers =====
       do n = 1, nq
-        call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, A(:,n), q(:,n), q_top, &
-                                       sigma, qR_face, F, rhs)
+        call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e(:,n), q(:,n), q_top, &
+                                       sigma, wR_face, F, rhs)
         do i = 1, nlay
           q1(i,n) = q(i,n) + dt*rhs(i)
           if (q1(i,n) < QMIN) q1(i,n) = QMIN
@@ -137,8 +133,8 @@ contains
 
       ! ===== Stage 2: q2 = 3/4 q + 1/4 (q1 + dt*L(q1)) =====
       do n = 1, nq
-        call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, A(:,n), q1(:,n), q_top, &
-                                       sigma, qR_face, F, rhs)
+        call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e(:,n), q1(:,n), q_top, &
+                                       sigma, wR_face, F, rhs)
         do i = 1, nlay
           q2(i,n) = 0.75_dp*q(i,n) + 0.25_dp*( q1(i,n) + dt*rhs(i) )
           if (q2(i,n) < QMIN) q2(i,n) = QMIN
@@ -147,8 +143,8 @@ contains
 
       ! ===== Stage 3: q = 1/3 q + 2/3 (q2 + dt*L(q2)) =====
       do n = 1, nq
-        call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, A(:,n), q2(:,n), q_top, &
-                                       sigma, qR_face, F, rhs)
+        call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e(:,n), q2(:,n), q_top, &
+                                       sigma, wR_face, F, rhs)
         do i = 1, nlay
           q(i,n) = (1.0_dp/3.0_dp)*q(i,n) + (2.0_dp/3.0_dp)*( q2(i,n) + dt*rhs(i) )
           if (q(i,n) < QMIN) q(i,n) = QMIN
@@ -160,69 +156,73 @@ contains
 
     ! ---- cleanup ----
     deallocate(alte, altm, dz, dzm, pl, pe, rho, rho_e, v_e, A)
-    deallocate(q1, q2, rhs, sigma, qR_face, F)
+    deallocate(q1, q2, rhs, sigma, wR_face, F)
   end subroutine vert_adv_exp
 
 
-  ! ----- RHS: non-uniform MUSCL (downward flow, A >= 0) -----
-  subroutine adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, A, q, q_top, &
-                                       sigma, qR_face, F, rhs)
+  ! ----- RHS: non-uniform MUSCL (downward flow, v_e >= 0) -----
+  ! Reconstruct the column density rho*q
+  subroutine adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e, q, q_top, &
+                                       sigma, wR_face, F, rhs)
     implicit none
     integer, intent(in) :: nlay, nlev
-    real(dp), intent(in) :: dz(nlay), dzm(nlay-1), rho(nlay), A(nlev)
+    real(dp), intent(in) :: dz(nlay), dzm(nlay-1), rho(nlay), rho_e(nlev), v_e(nlev)
     real(dp), intent(in) :: q(nlay), q_top
-    real(dp), intent(inout) :: sigma(nlay), qR_face(nlay), F(nlev)
+    real(dp), intent(inout) :: sigma(nlay), wR_face(nlay), F(nlev)
     real(dp), intent(out) :: rhs(nlay)
 
     integer :: i, k
-    real(dp) :: gL, gR, r, dzhalf_top, gL_top, r1
-    real(dp) :: mmax, mmin
+    real(dp) :: gL, gR, r, gL_top, r1
+    real(dp) :: mmax, mmin, w_top
+    real(dp) :: w(nlay)
 
     sigma(:)   = 0.0_dp
-    qR_face(:) = 0.0_dp
+    wR_face(:) = 0.0_dp
     F(:)       = 0.0_dp
+
+    ! column density at cell centres and at the top boundary
+    w(:)  = rho(:)*q(:)
+    w_top = rho_e(1)*q_top
 
     ! interior slopes
     do i = 2, nlay-1
-      gL = (q(i)   - q(i-1)) / (dzm(i-1) + TINY)
-      gR = (q(i+1) - q(i)  ) / (dzm(i)   + TINY)
-      r  = gL / (gR + TINY)
+      gL = (w(i)   - w(i-1)) / (dzm(i-1) + TINY)
+      gR = (w(i+1) - w(i)  ) / (dzm(i)   + TINY)
+      r  = gL / sign(max(abs(gR), TINY_SLOPE), gR)
       sigma(i) = koren_phi(r) * gR
     end do
 
     ! top boundary-aware slope
-    dzhalf_top = 0.5_dp*dz(1)
-    gL_top     = (q(1) - q_top) / (dzhalf_top + TINY)
+    gL_top = (w(1) - w_top) / (0.5_dp*dz(1) + TINY)
     if (nlay > 1) then
-      gR  = (q(2) - q(1)) / (dzm(1) + TINY)
-      r1  = gL_top / (gR + TINY)
+      gR  = (w(2) - w(1)) / (dzm(1) + TINY)
+      r1  = gL_top / sign(max(abs(gR), TINY_SLOPE), gR)
       sigma(1) = koren_phi(r1) * gR
     else
       sigma(1) = gL_top
     end if
 
-    ! right-face reconstructions
+    ! lower-face reconstructions
     do i = 1, nlay-1
-      qR_face(i) = q(i) + 0.5_dp*dzm(i)*sigma(i)
+      wR_face(i) = w(i) + 0.5_dp*dz(i)*sigma(i)
     end do
-    qR_face(nlay) = q(nlay)
+    wR_face(nlay) = w(nlay)
 
-    ! clamp first interior face between local extrema (Barth–Jespersen style)
-    if (nlay > 1) then
-      mmax = q_top; if (q(1) > mmax) mmax = q(1); if (q(2) > mmax) mmax = q(2)
-      mmin = q_top; if (q(1) < mmin) mmin = q(1); if (q(2) < mmin) mmin = q(2)
-      if (qR_face(1) > mmax) qR_face(1) = mmax
-      if (qR_face(1) < mmin) qR_face(1) = mmin
-    end if
-
-    ! upwind fluxes for A >= 0
-    F(1) = A(1) * q_top
-    do k = 2, nlay
-      F(k) = A(k) * qR_face(k-1)
+    ! Clamp reconstructed interior face states between adjacent cell extrema.
+    do i = 1, nlay-1
+      mmax = max(w(i), w(i+1))
+      mmin = min(w(i), w(i+1))
+      if (wR_face(i) > mmax) wR_face(i) = mmax
+      if (wR_face(i) < mmin) wR_face(i) = mmin
     end do
-    F(nlev) = A(nlev) * qR_face(nlay)
 
-    ! conservative RHS
+    ! upwind fluxes for v_e >= 0
+    F(1) = v_e(1) * w_top
+    do k = 2, nlev
+      F(k) = v_e(k) * wR_face(k-1)
+    end do
+
+    ! conservative RHS for q (cell mass rho*dz)
     do i = 1, nlay
       rhs(i) = - (F(i+1) - F(i)) / (rho(i)*dz(i) + TINY)
     end do

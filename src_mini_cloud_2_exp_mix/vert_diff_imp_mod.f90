@@ -14,8 +14,8 @@ module vert_diff_imp_mod
   ! THETA = 1.0_dp -> Backward Euler (L-stable)
   real(dp), parameter :: THETA  = 0.5_dp
 
+  private
   public  :: vert_diff_imp
-  private :: harm_mean, tridiag_factor, tridiag_solve_fact
 
 contains
 
@@ -91,7 +91,7 @@ contains
     do k = 2, nlay
       Df(k) = rho_e(k) * K_e(k) / (dzm(k-1) + eps) ! interior faces
     end do
-    Df(nlay+1) = rho_e(nlev) * K_e(nlev) / (dzm(nlay-1) + eps)   ! bottom face
+    Df(nlay+1) = rho_e(nlev) * K_e(nlev) / (0.5_dp*dz(nlay) + eps) ! bottom Dirichlet face
 
     ! Cell weight wcell = 1/(rho*Δz)
     do k = 1, nlay

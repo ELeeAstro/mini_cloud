@@ -5,7 +5,7 @@ F90 = gfortran
 F90LINKER = $(F90)
 
 # Default build type is release
-FFLAGS = -O3 -pipe -fopenmp #Default release flags
+FFLAGS = -O3 -pipe -fopenmp -fstack-arrays #Default release flags
 
 # Debugging flags
 DEBUG_FLAGS = -O0 -g -pipe -fopenmp -Wall -Wextra -fbacktrace -fcheck=all -ffpe-trap=invalid,zero,overflow

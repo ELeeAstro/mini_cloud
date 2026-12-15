@@ -1,62 +1,19 @@
 import argparse
-import os
 
-import matplotlib.pyplot as plt
 import seaborn as sns
 
-from common import load_opacity
+from common import here, load, load_opac, panel, finish
 
+parser = argparse.ArgumentParser(description='Plot the opacity, for the same run as tracers.txt')
+parser.add_argument('--save', action='store_true', help='save as png instead of plotting to screen')
+args = parser.parse_args()
 
-def main():
-    parser = argparse.ArgumentParser(description="Plot opacity tables.")
-    parser.add_argument("--dir", default=".", help="Directory containing opac_k/a/g.txt")
-    parser.add_argument("--prefix", default="opac", help="Opacity file prefix")
-    args = parser.parse_args()
+d = load(here/'tracers.txt')
+wl, k_ext, ssa, g = load_opac(here)
+col = sns.color_palette('crest', len(wl))
 
-    cwd = os.getcwd()
-    os.chdir(args.dir)
-    try:
-        opac = load_opacity(args.prefix)
-    finally:
-        os.chdir(cwd)
+for y, name, log in ((k_ext, r'$\kappa_{\rm ext}$ [cm$^2$ g$^{-1}$]', True), (ssa, 'single scattering albedo', False), (g, 'asymmetry parameter', False)):
+  fig, ax = panel(d, [(y[:,l], dict(c=col[l], label='{:.2f}'.format(wl[l]))) for l in range(len(wl))], name, log, 12 if log else None)
+  ax.legend(title=r'$\lambda$ [$\mu$m]', fontsize=8)
 
-    wl = opac["wl"]
-    pl = opac["pl"]
-    nwl = len(wl)
-
-    fig = plt.figure()
-    col = sns.color_palette("husl", nwl)
-    for i in range(nwl):
-        plt.plot(opac["k_ext"][:, i], pl, c=col[i], label=f"{wl[i]:.2f}")
-    plt.yscale("log")
-    plt.xscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel(r"$\kappa_{\rm ext}$")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend()
-
-    fig = plt.figure()
-    col = sns.color_palette("husl", nwl)
-    for i in range(nwl):
-        plt.plot(opac["ssa"][:, i], pl, c=col[i], label=f"{wl[i]:.2f}")
-    plt.yscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel("single-scattering albedo")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend()
-
-    fig = plt.figure()
-    col = sns.color_palette("husl", nwl)
-    for i in range(nwl):
-        plt.plot(opac["g"][:, i], pl, c=col[i], label=f"{wl[i]:.2f}")
-    plt.yscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel(r"$g$")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend()
-
-    plt.show()
-
-
-if __name__ == "__main__":
-    main()
+finish(args.save, 'opac')

@@ -1,294 +1,192 @@
 from pathlib import Path
+
 import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
 
-R_GAS = 8.31446261815324e7
-KB = 1.380649e-16
-AMU = 1.66053906660e-24
-PA = 10.0
-R_SEED = 1e-7
-V_SEED = 4.0 / 3.0 * np.pi * R_SEED**3
+# Shared by all results_* directories, keep the copies identical
+# The scheme is taken from the name of the directory
 
-SPECIES_BY_MW = {
-    74.5513: "KCl",
-    97.4450: "ZnS",
-    79.8658: "TiO2",
-    101.961: "Al2O3",
-    55.8450: "Fe",
-    140.693: "Mg2SiO4",
-    18.01528: "H2O",
-    17.03052: "NH3",
-}
+here = Path(__file__).resolve().parent
+scheme = here.name.replace('results_', '')
+sat_rel = scheme == 'sat_rel'
+mix = scheme.endswith('_mix')
+three_mom = scheme.startswith('3_')
 
-VAPOUR_MW = {
-    "KCl": 74.5513,
-    "ZnS": 97.4450,
-    "TiO2": 79.8658,
-    "Al2O3": 26.98153860,
-    "Fe": 55.8450,
-    "Mg2SiO4": 24.305,
-    "H2O": 18.01528,
-    "NH3": 17.03052,
-}
+R = 8.31446261815324e7
+bar = 1e6
+kb = 1.380649e-16
+amu = 1.66053906660e-24
+r_seed = 1e-7
 
-SPECIES_TEX = {
-    "KCl": r"${\rm KCl}$",
-    "ZnS": r"${\rm ZnS}$",
-    "TiO2": r"${\rm TiO_2}$",
-    "Al2O3": r"${\rm Al_2O_3}$",
-    "Fe": r"${\rm Fe}$",
-    "Mg2SiO4": r"${\rm Mg_2SiO_4}$",
-    "H2O": r"${\rm H_2O}$",
-    "NH3": r"${\rm NH_3}$",
+# Width limits, as in the main modules
+nu_min, nu_max = 0.01, 100.0
+sig_m_min, sig_m_max = 1.01, 27.0
+
+# Species: condensate mol. weight, vapour mol. weight, label
+species = {
+  'KCl': (74.551, 74.551, 'KCl'),
+  'ZnS': (97.445, 65.38, 'ZnS'),
+  'TiO2': (79.866, 79.866, r'TiO$_2$'),
+  'Al2O3': (101.961, 26.982, r'Al$_2$O$_3$'),
+  'Fe': (55.845, 55.845, 'Fe'),
+  'Mg2SiO4': (140.693, 24.305, r'Mg$_2$SiO$_4$'),
 }
 
 
-def _load_header(path):
-    path = Path(path)
-    with path.open("r", encoding="utf-8") as handle:
-        first = np.fromstring(handle.readline(), sep=" ")
-        if first.size != 1 or abs(first[0] - round(first[0])) > 1e-8:
-            raise ValueError(
-                f"{path} does not look like a multi-species tracer file with a 3-line header."
-            )
-        ndust = int(round(first[0]))
-    rho_d = np.atleast_1d(np.loadtxt(path, skiprows=1, max_rows=1))
-    mol_w_sp = np.atleast_1d(np.loadtxt(path, skiprows=2, max_rows=1))
-    data = np.loadtxt(path, skiprows=3)
-    if data.ndim == 1:
-        data = data[np.newaxis, :]
-    return ndust, rho_d, mol_w_sp, data
+def label(sp):
+  return species[sp][2] if sp in species else sp
 
 
-def infer_species_names(mol_w_sp):
-    species = []
-    for idx, mol in enumerate(np.atleast_1d(mol_w_sp)):
-        name = None
-        for ref, candidate in SPECIES_BY_MW.items():
-            if np.isclose(mol, ref, rtol=0.0, atol=5e-4):
-                name = candidate
-                break
-        species.append(name or f"sp{idx + 1}")
-    return species
+# Vapour pressure [dyne cm-2] at solar metallicity
+def p_vap(sp, T, p):
+  if sp == 'KCl':
+    return np.exp(-2.69250e4/T + 3.39574e+1 - 2.04903e-3*T - 2.83957e-7*T**2 + 1.82974e-10*T**3)
+  if sp == 'ZnS':
+    return np.exp(-4.75507888e4/T + 3.66993865e1 - 2.49490016e-3*T + 7.29116854e-7*T**2 - 1.12734453e-10*T**3)
+  if sp == 'TiO2':
+    return np.exp(-7.70443e4/T + 4.03144e1 - 2.59140e-3*T + 6.02422e-7*T**2 - 6.86899e-11*T**3)
+  if sp == 'Al2O3':
+    return 10.0**(17.7 - 45892.6/T) * bar
+  if sp == 'Fe':
+    return 10.0**(7.23 - 20995.0/T) * bar
+  if sp == 'Mg2SiO4':
+    return 10.0**(14.88 - 32488.0/T - 0.2*np.log10(p/bar)) * bar
+  return np.full(len(T), np.nan)
 
 
-def _infer_layout(ncols, ndust):
-    # Updated scalar-q2 layout:
-    # t, time, T, P, grav, mu, VMR_bg(:), q_v(:), q_0, q_1(:), q_2, v_f(:), dTdt
-    # with v_f length ndust+2.
-    fixed_new_dtdt = 6 + ndust + 1 + ndust + 1 + (ndust + 2) + 1
-    nbg = ncols - fixed_new_dtdt
-    if nbg >= 1:
-        return {"nbg": nbg, "layout": "scalar_q2", "has_dtdt": True}
+# Read tracers.txt, all densities in cgs, pressure in bar and radius in um
+def load(fname):
+  with open(fname) as f:
+    head = [f.readline().split() for _ in range(6)]
 
-    fixed_new_no_dtdt = 6 + ndust + 1 + ndust + 1 + (ndust + 2)
-    nbg = ncols - fixed_new_no_dtdt
-    if nbg >= 1:
-        return {"nbg": nbg, "layout": "scalar_q2", "has_dtdt": False}
+  d = {}
+  if sat_rel:
+    nhead, nsp = 6, int(head[0][0])
+    d['sp'] = head[1]
+    d['rho_d'], mol_w_v, r_med = np.array(head[2:5], dtype=float)
+    sig, dist = float(head[5][0]), int(head[5][1])
+  elif mix:
+    nhead, nsp = 3, int(head[0][0])
+    d['rho_d'], mol_w_sp = np.array(head[1:3], dtype=float)
+    d['sp'] = [min(species, key=lambda s: abs(species[s][0] - m)) for m in mol_w_sp]
+    for s, m in zip(d['sp'], mol_w_sp):
+      if abs(species[s][0] - m) > 0.01:
+        raise SystemExit('Add the species with mol. weight {} to common.py'.format(m))
+  else:
+    nhead, nsp = 0, 1
+    d['sp'], d['rho_d'] = ['KCl'], np.array([1.99])
+  if not sat_rel:
+    mol_w_v = np.array([species[s][1] for s in d['sp']])
 
-    # Legacy fallback: q_2(:) and v_f length 2*ndust+1.
-    fixed_old_dtdt = 6 + ndust + 1 + ndust + ndust + (2 * ndust + 1) + 1
-    nbg = ncols - fixed_old_dtdt
-    if nbg >= 1:
-        return {"nbg": nbg, "layout": "legacy_vector_q2", "has_dtdt": True}
+  data = np.atleast_2d(np.loadtxt(fname, skiprows=nhead))
 
-    fixed_old_no_dtdt = 6 + ndust + 1 + ndust + ndust + (2 * ndust + 1)
-    nbg = ncols - fixed_old_no_dtdt
-    if nbg >= 1:
-        return {"nbg": nbg, "layout": "legacy_vector_q2", "has_dtdt": False}
+  # Example 1 is a single layer in time, with 3 background gases
+  d['box'] = len(np.unique(data[:,1])) > 1
+  i = 9 if d['box'] else 8
 
-    raise ValueError(f"Could not infer tracer layout for {ncols} columns and ndust={ndust}.")
+  d['time'], d['T'] = data[:,1], data[:,2]
+  d['p'] = data[:,3]/1e5
+  mu = data[:,5]
+  p = d['p']*bar
+  nd_atm = p/(kb*d['T'])
+  rho = p*mu*amu/(kb*d['T'])
 
+  d['q_v'] = data[:,i:i+nsp]
+  i += nsp
+  d['q_s'] = np.array([p_vap(s, d['T'], p)/(R/m*d['T'])/rho for s, m in zip(d['sp'], mol_w_v)]).T
 
-def load_tracers(path="tracers.txt"):
-    ndust, rho_d, mol_w_sp, data = _load_header(path)
-    layout = _infer_layout(data.shape[1], ndust)
-    nbg = layout["nbg"]
-
-    i0 = 0
-    time_step = data[:, i0]
-    i0 += 1
-    time = data[:, i0]
-    i0 += 1
-
-    T = data[:, i0]
-    P_pa = data[:, i0 + 1]
-    grav = data[:, i0 + 2]
-    mu = data[:, i0 + 3]
-    i0 += 4
-
-    VMR = data[:, i0 : i0 + nbg]
-    i0 += nbg
-
-    q_v = data[:, i0 : i0 + ndust]
-    i0 += ndust
-
-    q_0 = data[:, i0]
-    i0 += 1
-
-    q_1 = data[:, i0 : i0 + ndust]
-    i0 += ndust
-
-    if layout["layout"] == "scalar_q2":
-        q_2 = data[:, i0]
-        i0 += 1
-        v_f = data[:, i0 : i0 + ndust + 2]
-        i0 += ndust + 2
+  if sat_rel:
+    d['q_1'] = data[:,i:i+nsp]
+    d['vf'] = data[:,i+nsp:]
+    # Number density of the prescribed size distribution
+    rho_c = d['q_1']*rho[:,None]
+    if dist == 1:
+      r3 = r_med**3 * np.exp(9.0/2.0*np.log(sig)**2)
     else:
-        q_2 = np.sum(data[:, i0 : i0 + ndust], axis=1)
-        i0 += ndust
-        v_f = data[:, i0 : i0 + 2 * ndust + 1]
-        i0 += 2 * ndust + 1
+      from scipy.optimize import brentq
+      from scipy.special import polygamma
+      A = brentq(lambda a: polygamma(1, a) - np.log(sig)**2, 1e-3, 1e6)
+      r3 = r_med**3 * (A + 1.0)*(A + 2.0)/A**2
+    d['N_c'] = 3.0*rho_c/(4.0*np.pi*d['rho_d']*r3)
+    d['r_c'] = np.tile(r_med*1e4, (len(p), 1))
+    return d
 
-    dTdt = data[:, i0] if layout["has_dtdt"] else None
+  d['q_0'] = data[:,i]
+  d['q_1'] = data[:,i+1:i+1+nsp]
+  i += 1 + nsp
+  if three_mom:
+    d['q_2'] = data[:,i]
+    i += 1
+  d['vf'] = data[:,i:-1] if mix else data[:,i:]
+  if mix:
+    d['dTdt'] = data[:,-1]
 
-    species = infer_species_names(mol_w_sp)
-    return {
-        "ndust": ndust,
-        "nbg": nbg,
-        "layout": layout["layout"],
-        "species": species,
-        "species_tex": [SPECIES_TEX.get(s, s) for s in species],
-        "rho_d": rho_d,
-        "mol_w_sp": mol_w_sp,
-        "time_step": time_step,
-        "time": time,
-        "T": T,
-        "P_pa": P_pa,
-        "P_bar": P_pa / 1.0e5,
-        "grav": grav,
-        "mu": mu,
-        "VMR": VMR,
-        "q_v": q_v,
-        "q_0": q_0,
-        "q_1": q_1,
-        "q_2": q_2,
-        "v_f": v_f,
-        "dTdt": dTdt,
-    }
+  N_c = d['q_0']*nd_atm
+  rho_c = d['q_1']*rho[:,None]
+  rho_c_t = np.sum(rho_c, axis=1)
+  V_c = np.sum(rho_c/d['rho_d'], axis=1)
 
+  # Layers without condensate are not plotted
+  rho_c_t[V_c <= 0.0] = np.nan
+  V_c[V_c <= 0.0] = np.nan
 
-def compute_bulk(tr, nu_min=1.0e-2, nu_max=1.0e2):
-    T = tr["T"]
-    P_pa = tr["P_pa"]
-    mu = tr["mu"]
-    rho_d = np.asarray(tr["rho_d"])
+  d['N_c'] = N_c
+  d['V_mix'] = rho_c/d['rho_d']/V_c[:,None]
+  d['rho_d_m'] = rho_c_t/V_c
+  d['m_c'] = rho_c_t/N_c
+  d['r_c'] = np.maximum((3.0*d['m_c']/(4.0*np.pi*d['rho_d_m']))**(1.0/3.0), r_seed)*1e4
 
-    q_0 = np.maximum(tr["q_0"], 1.0e-300)
-    q_1 = np.maximum(tr["q_1"], 1.0e-300)
-    q_2 = np.maximum(tr["q_2"], 1.0e-300)
+  # Width of the mass distribution, N*Z/rho_c^2
+  if three_mom:
+    W = N_c*d['q_2']*rho/rho_c_t**2
+    if 'gamma' in scheme:
+      d['nu'] = 1.0/np.clip(W - 1.0, 1.0/nu_max, 1.0/nu_min)
+    else:
+      d['lnsig_m'] = np.clip(np.sqrt(np.log(np.maximum(W, 1.0))), np.log(sig_m_min), np.log(sig_m_max))
 
-    p_cgs = P_pa * PA
-    nd_atm = p_cgs / (KB * T)
-    rho = p_cgs * mu * AMU / (KB * T)
-
-    N_c = np.maximum(q_0 * nd_atm, 1.0e-300)
-    rho_c = q_1 * rho[:, None]
-    rho_c_t = np.sum(rho_c, axis=1)
-
-    m_seed = V_SEED * rho_d[0]
-    m_c = np.maximum(rho_c_t / N_c, m_seed)
-
-    vol = rho_c / rho_d[None, :]
-    vol_tot = np.sum(vol, axis=1)
-
-    rho_d_m = np.full_like(N_c, rho_d[0])
-    good = (rho_c_t > 0.0) & (vol_tot > 0.0)
-    rho_d_m[good] = rho_c_t[good] / vol_tot[good]
-
-    r_c = np.maximum(
-        ((3.0 * m_c) / (4.0 * np.pi * rho_d_m)) ** (1.0 / 3.0),
-        R_SEED,
-    ) * 1.0e4
-
-    V_mix = np.zeros_like(rho_c)
-    V_mix[good, :] = vol[good, :] / vol_tot[good, None]
-
-    m_mix = np.zeros_like(rho_c)
-    good_mass = rho_c_t > 0.0
-    m_mix[good_mass, :] = rho_c[good_mass, :] / rho_c_t[good_mass, None]
-
-    Z_c_t = q_2 * rho**2
-    sig2 = np.maximum(Z_c_t / N_c - m_c**2, m_seed**2)
-    nu = np.clip(m_c**2 / sig2, nu_min, nu_max)
-    lam = m_c / nu
-
-    return {
-        "nd_atm": nd_atm,
-        "rho": rho,
-        "N_c": N_c,
-        "rho_c": rho_c,
-        "rho_c_t": rho_c_t,
-        "m_c": m_c,
-        "rho_d_m": rho_d_m,
-        "r_c": r_c,
-        "V_mix": V_mix,
-        "m_mix": m_mix,
-        "m_seed": m_seed,
-        "Z_c_t": Z_c_t,
-        "sig2": sig2,
-        "nu": nu,
-        "lam": lam,
-    }
+  return d
 
 
-def vapour_mol_weights(species, mol_w_sp):
-    return np.array([VAPOUR_MW.get(name, mw) for name, mw in zip(species, mol_w_sp)], dtype=float)
+# Opacity: wavelength, k_ext, ssa, g
+def load_opac(path):
+  if mix:
+    wl = np.loadtxt(path/'opac_k.txt', max_rows=1)
+    return (wl, *[np.atleast_2d(np.loadtxt(path/'opac_{}.txt'.format(n), skiprows=1))[:,3:] for n in 'kag'])
+  wl = np.loadtxt(path/'opac.txt', max_rows=1)
+  n = len(wl)
+  data = np.atleast_2d(np.loadtxt(path/'opac.txt', skiprows=1))[:,2:]
+  return wl, data[:,:n], data[:,n:2*n], data[:,2*n:]
 
 
-def equilibrium_mass_fraction(species, T, p_bar, rho, mol_w_v, met=0.0):
-    species = list(species)
-    q_s = np.full((T.size, len(species)), np.nan)
-    for j, name in enumerate(species):
-        if name == "KCl":
-            p_v = np.exp(
-                -2.69250e4 / T
-                + 3.39574e1
-                - 2.04903e-3 * T
-                - 2.83957e-7 * T**2
-                + 1.82974e-10 * T**3
-            )
-        elif name == "ZnS":
-            p_v = np.exp(
-                -4.75507888e4 / T
-                + 3.66993865e1
-                - 2.49490016e-3 * T
-                + 7.29116854e-7 * T**2
-                - 1.12734453e-10 * T**3
-            )
-        elif name == "TiO2":
-            p_v = np.exp(
-                -7.70443e4 / T
-                + 4.03144e1
-                - 2.59140e-3 * T
-                + 6.02422e-7 * T**2
-                - 6.86899e-11 * T**3
-            )
-        elif name == "Al2O3":
-            p_v = 1.0e6 * 10.0 ** (17.7 - 45892.6 / T - 1.66 * met)
-        elif name == "Fe":
-            p_v = 1.0e6 * 10.0 ** (7.23 - 20995.0 / T)
-        elif name == "Mg2SiO4":
-            p_v = 1.0e6 * 10.0 ** (14.88 - 32488.0 / T - 1.4 * met - 0.2 * np.log10(p_bar))
-        elif name == "H2O":
-            p_v = np.exp(9.550426 - 5723.265 / T + 3.53068 * np.log(T) - 0.00728332 * T) * PA
-        elif name == "NH3":
-            p_v = np.exp(1.596e1 - 3.537e3 / T - 3.310e4 / T**2 + 1.742e6 / T**3 - 2.995e7 / T**4) * 1.0e6
-        else:
-            continue
-        rd_v = R_GAS / mol_w_v[j]
-        q_s[:, j] = p_v / (rd_v * T * rho)
-    return q_s
+# Plot lines against pressure, or time for example 1
+def panel(d, lines, xlabel, log=True, decades=None):
+  fig, ax = plt.subplots()
+  for y, kw in lines:
+    ax.plot(*((d['time'], y) if d['box'] else (y, d['p'])), **kw)
+  if d['box']:
+    ax.set_xlabel('time [s]')
+    ax.set_ylabel(xlabel)
+  else:
+    ax.set_yscale('log')
+    ax.set_ylim(d['p'].max(), d['p'].min())
+    ax.set_ylabel(r'$p_{\rm gas}$ [bar]')
+    ax.set_xlabel(xlabel)
+  if log:
+    (ax.set_yscale if d['box'] else ax.set_xscale)('log')
+    if decades:
+      top = max(np.nanmax(y) for y, kw in lines if not kw.get('label', '').endswith(r'$q_{\rm s}$'))
+      (ax.set_ylim if d['box'] else ax.set_xlim)(top*10.0**(-decades), top*3.0)
+  if any('label' in kw for y, kw in lines):
+    ax.legend(fontsize=8)
+  fig.tight_layout()
+  return fig, ax
 
 
-def load_opacity(prefix="opac"):
-    wl = np.loadtxt(f"{prefix}_k.txt", max_rows=1)
-    data_k = np.loadtxt(f"{prefix}_k.txt", skiprows=1)
-    data_a = np.loadtxt(f"{prefix}_a.txt", skiprows=1)
-    data_g = np.loadtxt(f"{prefix}_g.txt", skiprows=1)
-    return {
-        "wl": wl,
-        "pl": data_k[:, 2] / 1e6,
-        "k_ext": data_k[:, 3:],
-        "ssa": data_a[:, 3:],
-        "g": data_g[:, 3:],
-    }
+# Show the figures, or save them as name_1.png etc
+def finish(save, name):
+  if save:
+    for n in plt.get_fignums():
+      plt.figure(n).savefig('{}_{}.png'.format(name, n), dpi=200)
+  else:
+    plt.show()

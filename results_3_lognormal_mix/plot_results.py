@@ -1,87 +1,57 @@
-#!/usr/bin/env python3
-"""Generic diagnostic plotting script for scalar-q_2 mixed-grain results."""
-
-from __future__ import annotations
-
 import argparse
-from pathlib import Path
 
-import matplotlib.pyplot as plt
+import numpy as np
+import seaborn as sns
 
-from common import compute_bulk, finish_figure, load_tracers, setup_pressure_axis, species_label
+from common import here, sat_rel, mix, label, load, panel, finish
 
+parser = argparse.ArgumentParser(description='Plot the tracers of the column (or example 1) test')
+parser.add_argument('file', nargs='?', default=here/'tracers.txt')
+parser.add_argument('--save', action='store_true', help='save as png instead of plotting to screen')
+args = parser.parse_args()
 
-def _save_path(save_dir: Path | None, name: str) -> Path | None:
-    return None if save_dir is None else save_dir / name
+d = load(args.file)
+sp = [label(s) for s in d['sp']]
+nsp = len(sp)
+col = sns.color_palette('colorblind')
 
+# Mass mixing ratios
+lines = []
+for j in range(nsp):
+  lines.append((d['q_v'][:,j], dict(c=col[j], label=sp[j] + r' $q_{\rm v}$')))
+  lines.append((d['q_1'][:,j], dict(c=col[j], ls='dashed', label=sp[j] + (r' $q_{\rm c}$' if sat_rel else r' $q_1$'))))
+  lines.append((d['q_s'][:,j], dict(c=col[j], ls='dotted', label=sp[j] + r' $q_{\rm s}$')))
+panel(d, lines, r'$q$ [g g$^{-1}$]', decades=12)
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--file", default="tracers.txt", help="Path to tracers.txt")
-    parser.add_argument("--save-dir", default=None, help="Directory for PNG output")
-    parser.add_argument("--no-show", action="store_true")
-    args = parser.parse_args()
+# Number density and radius
+if sat_rel:
+  panel(d, [(d['N_c'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], r'$N_{\rm c}$ [cm$^{-3}$]', decades=12)
+  panel(d, [(d['r_c'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], r'$r_{\rm med}$ [$\mu$m]')
+else:
+  panel(d, [(d['N_c'], dict(c=col[0]))], r'$N_{\rm c}$ [cm$^{-3}$]', decades=12)
+  panel(d, [(d['r_c'], dict(c=col[1]))], r'$r_{\rm c}$ [$\mu$m]')
 
-    tr = load_tracers(args.file)
-    bulk = compute_bulk(tr)
-    p = tr["p_bar"]
-    species = tr["species"]
-    save_dir = Path(args.save_dir) if args.save_dir else None
-    show = not args.no_show
-    colours = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+# Settling velocity, v_f,1 is the same for every species in the mixed schemes
+vf = d['vf']
+if mix and vf.shape[1] > 1:
+  vf = np.delete(vf, np.s_[2:1+nsp], axis=1)
+nvf = vf.shape[1]
+names = sp if sat_rel else [r'$v_{{\rm f},%d}$' % j for j in range(nvf)]
+panel(d, [(vf[:,j], dict(c=col[j], label=names[j])) for j in range(nvf)], r'$v_{\rm f}$ [cm s$^{-1}$]')
 
-    fig, ax = plt.subplots()
-    for j, name in enumerate(species):
-        c = colours[j % len(colours)]
-        ax.plot(tr["q_v"][:, j], p, color=c, label=rf"{species_label(name)} $q_{{\rm v}}$")
-        ax.plot(tr["q_1"][:, j], p, color=c, linestyle="--", label=rf"{species_label(name)} $q_1$")
-    ax.plot(tr["q_0"], p, color=colours[len(species) % len(colours)], linestyle="-.", label=r"$q_0$")
-    if tr["q_2"] is not None:
-        ax.plot(tr["q_2"], p, color=colours[(len(species)+1) % len(colours)], linestyle=":", label=r"$q_{2,\rm tot}$")
-    setup_pressure_axis(ax, p)
-    ax.set_xscale("log")
-    ax.set_xlabel("mixing ratio / moment variable")
-    ax.legend(fontsize=8)
-    finish_figure(fig, _save_path(save_dir, "generic_tracers.png"), show)
+# Volume fraction
+if mix:
+  panel(d, [(d['V_mix'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], 'volume fraction', decades=6)
 
-    fig, ax1 = plt.subplots()
-    ax2 = ax1.twiny()
-    p1, = ax1.plot(bulk["r_c"], p, color=colours[0], label=r"$r_{\rm c}$")
-    p2, = ax2.plot(bulk["N_c"], p, color=colours[1], linestyle="--", label=r"$N_{\rm c}$")
-    setup_pressure_axis(ax1, p)
-    ax1.set_xscale("log")
-    ax2.set_xscale("log")
-    ax1.set_xlabel(r"$r_{\rm c}$ [$\mu$m]")
-    ax2.set_xlabel(r"$N_{\rm c}$ [cm$^{-3}$]")
-    ax1.legend([p1, p2], [p1.get_label(), p2.get_label()], loc="best")
-    finish_figure(fig, _save_path(save_dir, "generic_radius_number.png"), show)
+# Width of the size distribution
+if 'nu' in d:
+  panel(d, [(d['nu'], dict(c=col[4]))], r'$\nu$')
+if 'lnsig_m' in d:
+  panel(d, [(np.exp(d['lnsig_m']/3.0), dict(c=col[4]))], r'$\sigma_{\rm g}$ (radius)', log=False)
 
-    fig, ax = plt.subplots()
-    for j, name in enumerate(species):
-        ax.plot(bulk["V_mix"][:, j], p, color=colours[j % len(colours)], label=species_label(name))
-    setup_pressure_axis(ax, p)
-    ax.set_xscale("log")
-    ax.set_xlabel("volume fraction")
-    ax.legend()
-    finish_figure(fig, _save_path(save_dir, "generic_volume_fraction.png"), show)
+# Temperature
+panel(d, [(d['T'], dict(c=col[3]))], r'$T$ [K]', log=False)
+if mix:
+  panel(d, [(d['dTdt'], dict(c=col[3]))], r'$dT/dt$ [K s$^{-1}$]', log=False)
 
-    if "sig_g" in bulk:
-        fig, ax = plt.subplots()
-        ax.plot(bulk["sig_g"], p, color=colours[0], label=r"$\sigma_g$")
-        setup_pressure_axis(ax, p)
-        ax.set_xscale("log")
-        ax.set_xlabel(r"$\sigma_g$")
-        ax.legend()
-        finish_figure(fig, _save_path(save_dir, "generic_sigma_g.png"), show)
-
-    if tr["dTdt"] is not None:
-        fig, ax = plt.subplots()
-        ax.plot(tr["dTdt"], p, color=colours[0], label=r"$dT/dt$")
-        setup_pressure_axis(ax, p)
-        ax.set_xlabel(r"$dT/dt$ [K s$^{-1}$]")
-        ax.legend()
-        finish_figure(fig, _save_path(save_dir, "generic_dTdt.png"), show)
-
-
-if __name__ == "__main__":
-    main()
+finish(args.save, 'results')

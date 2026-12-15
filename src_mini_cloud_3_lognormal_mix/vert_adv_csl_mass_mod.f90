@@ -6,6 +6,10 @@ module vert_adv_csl_mass_mod
   integer, parameter :: dp = real64
   real(dp), parameter :: R_GAS = 8.31446261815324e7_dp
   real(dp), parameter :: TINY_W = tiny(1.0_dp)
+  ! Floor for the face mass flux [g cm-2 s-1]
+  real(dp), parameter :: W_FLOOR = 1.0e-200_dp
+  ! Maximum face flux ratio for the linear reconstruction
+  real(dp), parameter :: W_RATIO_MAX = 10.0_dp
 
   integer, parameter, public :: CSLM_OK = 0
   integer, parameter, public :: CSLM_WARN_Q_CLIPPED = 1
@@ -33,8 +37,10 @@ contains
     !! Arrival-cell faces are traced backwards through a frozen,
     !! piecewise-linear mass-flux field W=rho*v.  The old tracer mass between
     !! adjacent departure faces is remapped using a monotonically limited
-    !! linear reconstruction of q in m.  Interpolating W directly preserves
-    !! a constant Epstein mass flux exactly at layer faces.
+    !! linear reconstruction.
+    !!
+    !! The remap uses the travel-time coordinate dtau = dm/W, with the limiter
+    !! acting on the flux W*q.
     !!
     !! The top boundary has zero tracer inflow.  Tracer crossing the bottom
     !! boundary is removed and, when requested, returned in mass_out.
@@ -55,11 +61,11 @@ contains
     integer, intent(out), optional :: ierr
 
     real(dp) :: pe(nlev), pl(nlay), rho(nlay), dm(nlay)
-    real(dp) :: medge(nlev), mmid(nlay), mdep(nlev)
     real(dp) :: wcell(nlay), wface(nlev)
     real(dp) :: slope(nlay), prefix(nlev), q_new(nlay)
     real(dp) :: cell_mass, old_mass, new_mass, grav, mass_tol
     real(dp) :: clipped_mass, tracer_courant
+    real(dp) :: dtau(nlay), fbar(nlay), cum_dep(nlev), w_top(nlay), w_bot(nlay)
     integer :: status
     integer :: i, k, n
 
@@ -102,11 +108,8 @@ contains
     pl = 10.0_dp * pl_in            ! Pa -> dyn cm-2
 
     ! Downward hydrostatic column-mass coordinate.  dm has units g cm-2.
-    medge(1) = 0.0_dp
     do i = 1, nlay
       dm(i) = (pe(i+1) - pe(i))/grav
-      medge(i+1) = medge(i) + dm(i)
-      mmid(i) = 0.5_dp*(medge(i) + medge(i+1))
       rho(i) = pl(i)/((R_GAS/mu(i))*Tl(i))
       if (.not. ieee_is_finite(dm(i)) .or. dm(i) <= 0.0_dp .or. &
           .not. ieee_is_finite(rho(i)) .or. rho(i) <= 0.0_dp) then
@@ -154,21 +157,6 @@ contains
       end do
       if (present(courant_max)) courant_max = max(courant_max, tracer_courant)
 
-      do k = 1, nlev
-        mdep(k) = departure_point(k, t_end, nlay, medge, wface)
-      end do
-      if (any(mdep(2:nlev) < mdep(1:nlay))) then
-        if (present(ierr)) then
-          ierr = CSLM_ERR_TRAJECTORY
-          return
-        end if
-        error stop 'vert_adv_csl_mass: characteristic trajectories crossed'
-      end if
-
-      ! In mass coordinates, q itself is the conserved-density field because
-      ! tracer column mass is the integral of q dm.
-      call limited_slopes(nlay, medge, mmid, q(:,n), slope)
-
       prefix(1) = 0.0_dp
       do i = 1, nlay
         prefix(i+1) = prefix(i) + dm(i)*q(i,n)
@@ -176,10 +164,22 @@ contains
       old_mass = prefix(nlev)
       mass_tol = 100.0_dp*epsilon(1.0_dp)*max(old_mass, tiny(1.0_dp))
 
+      ! Travel time across each cell
+      do i = 1, nlay
+        w_top(i) = max(wface(i), W_FLOOR)
+        w_bot(i) = max(wface(i+1), W_FLOOR)
+        dtau(i) = cell_travel_time(dm(i), w_top(i), w_bot(i))
+        fbar(i) = q(i,n)*dm(i)/dtau(i)
+      end do
+      call limited_slopes_local(nlay, dtau, fbar, slope)
+      do k = 1, nlev
+        cum_dep(k) = mass_above_departure(k, t_end, nlay, dm, w_top, w_bot, q(:,n), &
+                                          dtau, fbar, slope, prefix)
+      end do
+
       new_mass = 0.0_dp
       do i = 1, nlay
-        cell_mass = integrated_mass(mdep(i+1), nlay, medge, mmid, q(:,n), slope, prefix) - &
-                    integrated_mass(mdep(i),   nlay, medge, mmid, q(:,n), slope, prefix)
+        cell_mass = cum_dep(i+1) - cum_dep(i)
 
         if (cell_mass < -mass_tol) then
           if (present(ierr)) then
@@ -211,100 +211,90 @@ contains
   end subroutine vert_adv_csl_mass
 
 
-  function departure_point(iface, dt, nlay, xedge, wface) result(xdep)
-    !! Trace one face backwards exactly through a continuous piecewise-linear
-    !! and time-independent velocity profile.
+  pure function cell_travel_time(dm, w1, w2) result(dtau)
+    !! Travel time across a cell with linear W
     implicit none
+    real(dp), intent(in) :: dm, w1, w2
+    real(dp) :: dtau, r
 
-    integer, intent(in) :: iface, nlay
-    real(dp), intent(in) :: dt, xedge(nlay+1), wface(nlay+1)
-    real(dp) :: xdep
-
-    real(dp) :: pos, remaining, xleft, width
-    real(dp) :: wleft, wpos, gradw, cross_time, wdep, wscale
-    integer :: cell
-
-    pos = xedge(iface)
-    remaining = dt
-
-    ! Above the model top, retain the top-face velocity.  The mass integral
-    ! is zero there, which imposes zero tracer inflow.
-    if (iface == 1) then
-      xdep = pos - wface(1)*remaining
-      return
+    r = (w2 - w1)/w1
+    if (abs(r) < 1.0e-4_dp) then
+      ! Series expansion for small r
+      dtau = dm/w1*(1.0_dp - r/2.0_dp + r**2/3.0_dp - r**3/4.0_dp)
+    else
+      dtau = dm*log(w2/w1)/(w2 - w1)
     end if
-
-    cell = iface - 1
-    do while (remaining > 0.0_dp .and. cell >= 1)
-      xleft = xedge(cell)
-      width = xedge(cell+1) - xleft
-      wleft = wface(cell)
-      gradw = (wface(cell+1) - wleft)/width
-      wpos = wleft + gradw*(pos - xleft)
-
-      if (wpos <= TINY_W) then
-        xdep = pos
-        return
-      end if
-
-      wscale = max(abs(wpos), abs(wleft), tiny(1.0_dp))
-      if (abs(gradw)*(pos - xleft) <= 100.0_dp*epsilon(1.0_dp)*wscale) then
-        cross_time = (pos - xleft)/wpos
-        if (remaining < cross_time) then
-          xdep = pos - wpos*remaining
-          return
-        end if
-      else if (wleft <= TINY_W) then
-        ! A zero-velocity face is approached only asymptotically.
-        wdep = wpos*exp(-gradw*remaining)
-        xdep = xleft + (wdep - wleft)/gradw
-        return
-      else
-        cross_time = log(wpos/wleft)/gradw
-        if (remaining < cross_time) then
-          wdep = wpos*exp(-gradw*remaining)
-          xdep = xleft + (wdep - wleft)/gradw
-          return
-        end if
-      end if
-
-      remaining = max(0.0_dp, remaining - cross_time)
-      pos = xleft
-      cell = cell - 1
-    end do
-
-    xdep = pos - wface(1)*remaining
-  end function departure_point
+  end function cell_travel_time
 
 
-  subroutine limited_slopes(nlay, xedge, xmid, conc, slope)
+  pure subroutine limited_slopes_local(nlay, dtau, fbar, slope)
+    !! MC limited slopes of the cell-mean flux
     implicit none
-
     integer, intent(in) :: nlay
-    real(dp), intent(in) :: xedge(nlay+1), xmid(nlay), conc(nlay)
+    real(dp), intent(in) :: dtau(nlay), fbar(nlay)
     real(dp), intent(out) :: slope(nlay)
 
-    real(dp) :: dl, dc, dr, mc_slope
-    real(dp) :: half_width, cmin, cmax, slope_bound
+    real(dp) :: dl, dc, dr, mc_slope, fmin, fmax, slope_bound
     integer :: i
 
     slope = 0.0_dp
     do i = 2, nlay-1
-      dl = (conc(i) - conc(i-1))/(xmid(i) - xmid(i-1))
-      dc = (conc(i+1) - conc(i-1))/(xmid(i+1) - xmid(i-1))
-      dr = (conc(i+1) - conc(i))/(xmid(i+1) - xmid(i))
+      dl = (fbar(i) - fbar(i-1))/(0.5_dp*(dtau(i-1) + dtau(i)))
+      dc = (fbar(i+1) - fbar(i-1))/(0.5_dp*dtau(i-1) + dtau(i) + 0.5_dp*dtau(i+1))
+      dr = (fbar(i+1) - fbar(i))/(0.5_dp*(dtau(i) + dtau(i+1)))
       mc_slope = minmod3(2.0_dp*dl, dc, 2.0_dp*dr)
-
-      ! The centre-based MC limiter alone is not positivity preserving on a
-      ! stretched grid.  Cap it so both reconstructed edge values remain
-      ! within the extrema of the neighbouring cell means.
-      cmin = min(conc(i-1), conc(i), conc(i+1))
-      cmax = max(conc(i-1), conc(i), conc(i+1))
-      half_width = 0.5_dp*(xedge(i+1) - xedge(i))
-      slope_bound = min(cmax - conc(i), conc(i) - cmin)/half_width
+      fmin = min(fbar(i-1), fbar(i), fbar(i+1))
+      fmax = max(fbar(i-1), fbar(i), fbar(i+1))
+      slope_bound = min(fmax - fbar(i), fbar(i) - fmin)/(0.5_dp*dtau(i))
       slope(i) = sign(min(abs(mc_slope), max(0.0_dp, slope_bound)), mc_slope)
     end do
-  end subroutine limited_slopes
+  end subroutine limited_slopes_local
+
+
+  pure function mass_above_departure(iface, dt, nlay, dm, w_top, w_bot, q, &
+                                     dtau, fbar, slope, prefix) result(mass)
+    !! Tracer mass crossing face iface in time dt
+    implicit none
+    integer, intent(in) :: iface, nlay
+    real(dp), intent(in) :: dt, dm(nlay), w_top(nlay), w_bot(nlay), q(nlay)
+    real(dp), intent(in) :: dtau(nlay), fbar(nlay), slope(nlay), prefix(nlay+1)
+    real(dp) :: mass
+
+    real(dp) :: s, off, h, g, w_dep, m_off
+    integer :: j
+
+    s = dt
+    j = iface - 1
+    do while (j >= 1)
+      if (s <= dtau(j)) exit
+      s = s - dtau(j)
+      j = j - 1
+    end do
+    if (j < 1) then
+      mass = 0.0_dp          ! departure point above the model top: no inflow
+      return
+    end if
+    if (s <= 0.0_dp) then
+      mass = prefix(j+1)
+      return
+    end if
+
+    ! Departure point is in cell j
+    if (max(w_top(j), w_bot(j)) > W_RATIO_MAX*min(w_top(j), w_bot(j))) then
+      ! Strongly varying W, use uniform q
+      g = (w_bot(j) - w_top(j))/dm(j)
+      w_dep = w_bot(j)*exp(-g*s)
+      m_off = min(dm(j), max(0.0_dp, (w_dep - w_top(j))/g))   ! distance from the top edge
+      mass = prefix(j) + q(j)*m_off
+      mass = min(prefix(j+1), max(prefix(j), mass))
+      return
+    end if
+    h = dtau(j)
+    off = h - s                                   ! distance from the top edge of cell j
+    ! Integrate the linear reconstruction
+    mass = prefix(j) + off*(fbar(j) - 0.5_dp*slope(j)*s)
+    mass = min(prefix(j+1), max(prefix(j), mass))
+  end function mass_above_departure
 
 
   pure function minmod3(a, b, c) result(mm)
@@ -322,47 +312,5 @@ contains
     end if
   end function minmod3
 
-
-  function integrated_mass(x, nlay, xedge, xmid, conc, slope, prefix) result(mass)
-    !! Integral of the reconstructed concentration from the model top to x.
-    implicit none
-
-    integer, intent(in) :: nlay
-    real(dp), intent(in) :: x, xedge(nlay+1), xmid(nlay)
-    real(dp), intent(in) :: conc(nlay), slope(nlay), prefix(nlay+1)
-    real(dp) :: mass
-
-    real(dp) :: offset, left_offset, local_offset
-    integer :: lo, hi, mid, i
-
-    if (x <= xedge(1)) then
-      mass = 0.0_dp
-      return
-    else if (x >= xedge(nlay+1)) then
-      mass = prefix(nlay+1)
-      return
-    end if
-
-    lo = 1
-    hi = nlay
-    do while (lo < hi)
-      mid = (lo + hi)/2
-      if (x > xedge(mid+1)) then
-        lo = mid + 1
-      else
-        hi = mid
-      end if
-    end do
-    i = lo
-
-    offset = x - xedge(i)
-    left_offset = xedge(i) - xmid(i)
-    local_offset = x - xmid(i)
-    mass = prefix(i) + conc(i)*offset + &
-           0.5_dp*slope(i)*(local_offset**2 - left_offset**2)
-
-    ! Protect cumulative monotonicity from floating-point round-off.
-    mass = min(prefix(i+1), max(prefix(i), mass))
-  end function integrated_mass
 
 end module vert_adv_csl_mass_mod

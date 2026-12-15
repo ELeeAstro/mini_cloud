@@ -16,7 +16,7 @@ program test_mini_cloud_sat_rel
   integer, parameter :: advection_scheme = ADVECT_CSL_MASS
 
   real(dp), parameter :: kb = 1.380649e-16_dp ! erg K^-1 - Boltzmann's constant
-  real(dp), parameter :: amu = 1.66053906660e-24_dp ! g - Atomic mass unit
+  real(dp), parameter :: amu = 1.66053906892e-24_dp ! g - Atomic mass unit
 
   integer :: example, n_it
   real(dp) :: t_step, time
@@ -38,7 +38,7 @@ program test_mini_cloud_sat_rel
   real(dp), allocatable, dimension(:) :: T_f, p_f
 
   real(dp) :: tau_cond, sigma, met
-  real(dp), allocatable, dimension(:) :: mol_w_sp, r_c, rho_d
+  real(dp), allocatable, dimension(:) :: mol_w_sp, mol_w_v, r_c, rho_d
 
   integer :: dist
 
@@ -77,7 +77,7 @@ program test_mini_cloud_sat_rel
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
       !! Wavelengths to calculate opacity
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
@@ -85,7 +85,7 @@ program test_mini_cloud_sat_rel
 
       !! Find pressure level grid - logspaced between p_top and p_bot
       p_top = 3e-3_dp * 1e5_dp
-      p_bot = 1000.0_dp * 1e5_dp
+      p_bot = 300.0_dp * 1e5_dp
 
       p_top = log10(p_top)
       p_bot = log10(p_bot)
@@ -165,10 +165,11 @@ program test_mini_cloud_sat_rel
       VMR(:,2) = 0.15_dp
 
       !! Assumed condensate species
-      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), r_c(nsp))
+      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nsp), r_c(nsp))
       sp(1) = 'KCl'
       rho_d(1) = 1.99_dp
       mol_w_sp(1) = 74.5513_dp
+      mol_w_v(1) = 74.5513_dp
 
       !! Metalicity (log10) of the atmosphere
       met = 0.0_dp
@@ -189,7 +190,7 @@ program test_mini_cloud_sat_rel
       q_1(:,:) = 1e-30_dp
 
       q0(:) = 1e-30_dp
-      q0(1) = 1.17e-7_dp * mol_w_sp(1)/mu(nlay)
+      q0(1) = 1.17e-7_dp * mol_w_v(1)/mu(nlay)
 
       call init_opac_mie_sat_rel(nsp, sp, n_wl, wl, r_c, sigma, dist)
 
@@ -226,8 +227,8 @@ program test_mini_cloud_sat_rel
         do i = 1, nlay
           !! Call mini-cloud and perform integrations for a single layer
           do j = 1, nsp
-            call mini_cloud_sat_rel(i, t_step, mol_w_sp(j), sp(j), rho_d(j), Tl(i), pl(i), rho(i), met, tau_cond, &
-              & q_v(i,j), q_1(i,j))
+            call mini_cloud_sat_rel(i, t_step, mol_w_sp(j), mol_w_v(j), sp(j), rho_d(j), Tl(i), pl(i), rho(i), &
+              & met, tau_cond, q_v(i,j), q_1(i,j))
           end do
         end do
         !$omp end parallel do  
@@ -287,7 +288,7 @@ program test_mini_cloud_sat_rel
 
         call progress_update(n, n_it, time, maxval(del(:)/t_step), width=100)
 
-        if ((end .eqv. .True.) .and. (n > int(1e5))) then
+        if ((end .eqv. .True.) .and. (n > int(1e5_dp))) then
           print*, 'exit: ', n, n_it, end
           exit
         end if
@@ -315,7 +316,7 @@ program test_mini_cloud_sat_rel
       n_wl = 11
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), nd_atm(nlay), rho(nlay))
@@ -359,10 +360,11 @@ program test_mini_cloud_sat_rel
       VMR(:,1) = 0.85_dp
       VMR(:,2) = 0.15_dp
 
-      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), r_c(nsp))
+      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nsp), r_c(nsp))
       sp = (/'TiO2   ', 'Al2O3  ', 'Fe     ', 'Mg2SiO4'/)
       rho_d = (/4.23_dp, 3.986_dp, 7.874_dp, 3.21_dp/)
-      mol_w_sp = (/79.8658_dp, 26.98153860_dp, 55.8450_dp, 24.305_dp/)
+      mol_w_sp = (/79.8658_dp, 101.961_dp, 55.8450_dp, 140.693_dp/)
+      mol_w_v = (/79.8658_dp, 26.98153860_dp, 55.8450_dp, 24.305_dp/)   ! key vapour: TiO2, Al, Fe, Mg
 
       ! Characteristic particle size (cm)
       r_c(:) = 1.0_dp * 1e-4_dp
@@ -380,10 +382,10 @@ program test_mini_cloud_sat_rel
       q_1(:,:) = 1e-30_dp
 
       q0(:) = 1e-30_dp
-      q0(1) = 9.33e-8_dp * mol_w_sp(1)/mu(nlay)
-      q0(2) = 2.69e-6_dp * mol_w_sp(2)/mu(nlay)
-      q0(3) = 2.88e-5_dp * mol_w_sp(3)/mu(nlay)
-      q0(4) = 3.55e-5_dp * mol_w_sp(4)/mu(nlay)
+      q0(1) = 9.33e-8_dp * mol_w_v(1)/mu(nlay)
+      q0(2) = 2.69e-6_dp * mol_w_v(2)/mu(nlay)
+      q0(3) = 2.88e-5_dp * mol_w_v(3)/mu(nlay)
+      q0(4) = 3.55e-5_dp * mol_w_v(4)/mu(nlay)
 
       call init_opac_mie_sat_rel(nsp, sp, n_wl, wl, r_c, sigma, dist)
 
@@ -419,8 +421,8 @@ program test_mini_cloud_sat_rel
         !$omp parallel do default(shared), private(i,j), schedule(dynamic)
         do i = 1, nlay
           do j = 1, nsp
-            call mini_cloud_sat_rel(i, t_step, mol_w_sp(j), sp(j), rho_d(j), Tl(i), pl(i), rho(i), met, tau_cond, &
-              & q_v(i,j), q_1(i,j))
+            call mini_cloud_sat_rel(i, t_step, mol_w_sp(j), mol_w_v(j), sp(j), rho_d(j), Tl(i), pl(i), rho(i), &
+              & met, tau_cond, q_v(i,j), q_1(i,j))
           end do
         end do
         !$omp end parallel do
@@ -477,7 +479,7 @@ program test_mini_cloud_sat_rel
 
         call progress_update(n, n_it, time, maxval(del(:)/t_step), width=100)
 
-        if ((end .eqv. .True.) .and. (n > int(1e5))) then
+        if ((end .eqv. .True.) .and. (n > int(1e5_dp))) then
           print*, 'exit: ', n, n_it, end
           exit
         end if
@@ -514,7 +516,7 @@ contains
       write(u1,*) nsp
       write(u1,*) sp(:)
       write(u1,*) rho_d(:)
-      write(u1,*) mol_w_sp(:)
+      write(u1,*) mol_w_v(:)
       write(u1,*) r_c(:)
       write(u1,*) sigma, dist
       open(newunit=u2,file='results_sat_rel/opac.txt',action='readwrite')

@@ -1,113 +1,57 @@
 import argparse
-import os
 
-import matplotlib.pyplot as plt
-import seaborn as sns
 import numpy as np
+import seaborn as sns
 
-from common import load_tracers, compute_bulk, vapour_mol_weights, equilibrium_mass_fraction
+from common import here, sat_rel, mix, label, load, panel, finish
 
+parser = argparse.ArgumentParser(description='Plot the tracers of the column (or example 1) test')
+parser.add_argument('file', nargs='?', default=here/'tracers.txt')
+parser.add_argument('--save', action='store_true', help='save as png instead of plotting to screen')
+args = parser.parse_args()
 
-def main():
-    parser = argparse.ArgumentParser(description="Plot scalar-q2 gamma mixed-cloud results.")
-    parser.add_argument("file", nargs="?", default=None)
-    parser.add_argument("--dir", default=".", help="Directory containing tracers.txt")
-    parser.add_argument("--met", type=float, default=0.0, help="Metallicity used in some saturation fits")
-    args = parser.parse_args()
+d = load(args.file)
+sp = [label(s) for s in d['sp']]
+nsp = len(sp)
+col = sns.color_palette('colorblind')
 
-    path = args.file or os.path.join(args.dir, "tracers.txt")
-    tr = load_tracers(path)
-    bulk = compute_bulk(tr)
+# Mass mixing ratios
+lines = []
+for j in range(nsp):
+  lines.append((d['q_v'][:,j], dict(c=col[j], label=sp[j] + r' $q_{\rm v}$')))
+  lines.append((d['q_1'][:,j], dict(c=col[j], ls='dashed', label=sp[j] + (r' $q_{\rm c}$' if sat_rel else r' $q_1$'))))
+  lines.append((d['q_s'][:,j], dict(c=col[j], ls='dotted', label=sp[j] + r' $q_{\rm s}$')))
+panel(d, lines, r'$q$ [g g$^{-1}$]', decades=12)
 
-    T = tr["T"]
-    pl = tr["P_bar"]
-    q_v = tr["q_v"]
-    q_0 = tr["q_0"]
-    q_1 = tr["q_1"]
-    q_2 = tr["q_2"]
-    dTdt = tr["dTdt"]
-    vf = tr["v_f"]
-    ndust = tr["ndust"]
-    sp_tex = tr["species_tex"]
+# Number density and radius
+if sat_rel:
+  panel(d, [(d['N_c'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], r'$N_{\rm c}$ [cm$^{-3}$]', decades=12)
+  panel(d, [(d['r_c'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], r'$r_{\rm med}$ [$\mu$m]')
+else:
+  panel(d, [(d['N_c'], dict(c=col[0]))], r'$N_{\rm c}$ [cm$^{-3}$]', decades=12)
+  panel(d, [(d['r_c'], dict(c=col[1]))], r'$r_{\rm c}$ [$\mu$m]')
 
-    mol_w_v = vapour_mol_weights(tr["species"], tr["mol_w_sp"])
-    q_s = equilibrium_mass_fraction(tr["species"], T, pl, bulk["rho"], mol_w_v, met=args.met)
+# Settling velocity, v_f,1 is the same for every species in the mixed schemes
+vf = d['vf']
+if mix and vf.shape[1] > 1:
+  vf = np.delete(vf, np.s_[2:1+nsp], axis=1)
+nvf = vf.shape[1]
+names = sp if sat_rel else [r'$v_{{\rm f},%d}$' % j for j in range(nvf)]
+panel(d, [(vf[:,j], dict(c=col[j], label=names[j])) for j in range(nvf)], r'$v_{\rm f}$ [cm s$^{-1}$]')
 
-    col = sns.color_palette("colorblind", max(8, ndust + 3))
+# Volume fraction
+if mix:
+  panel(d, [(d['V_mix'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], 'volume fraction', decades=6)
 
-    # --- Mixing ratios ---
-    plt.figure()
-    for j in range(ndust):
-        plt.plot(q_v[:, j], pl, c=col[j], label=sp_tex[j] + r" $q_{\rm v}$")
-        plt.plot(q_1[:, j], pl, c=col[j], ls="dashed", label=sp_tex[j] + r" $q_1$")
-        if np.any(np.isfinite(q_s[:, j])):
-            plt.plot(q_s[:, j], pl, c=col[j], ls="dotted", label=sp_tex[j] + r" $q_{\rm s}$")
-    plt.plot(q_0, pl, c=col[ndust], ls="dashdot", label=r"$q_0$")
-    plt.plot(q_2, pl, c=col[ndust + 1], ls=":", label=r"$q_2$ total")
-    plt.yscale("log")
-    plt.xscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel(r"$q$")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend(fontsize=8)
+# Width of the size distribution
+if 'nu' in d:
+  panel(d, [(d['nu'], dict(c=col[4]))], r'$\nu$')
+if 'lnsig_m' in d:
+  panel(d, [(np.exp(d['lnsig_m']/3.0), dict(c=col[4]))], r'$\sigma_{\rm g}$ (radius)', log=False)
 
-    # --- Number density and radius ---
-    plt.figure()
-    plt.plot(bulk["N_c"], pl, c=col[0], label=r"$N_{\rm c}$")
-    plt.plot(bulk["r_c"], pl, c=col[1], label=r"$r_{\rm c}$ [$\mu$m]")
-    plt.yscale("log")
-    plt.xscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel(r"$N_{\rm c}$ [cm$^{-3}$] / $r_{\rm c}$ [$\mu$m]")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend()
+# Temperature
+panel(d, [(d['T'], dict(c=col[3]))], r'$T$ [K]', log=False)
+if mix:
+  panel(d, [(d['dTdt'], dict(c=col[3]))], r'$dT/dt$ [K s$^{-1}$]', log=False)
 
-    # --- Volume fractions ---
-    plt.figure()
-    for j in range(ndust):
-        plt.plot(bulk["V_mix"][:, j], pl, c=col[j], label=sp_tex[j])
-    plt.yscale("log")
-    plt.xscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel(r"$V_{\rm mix}$")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend()
-
-    # --- Settling velocities ---
-    plt.figure()
-    plt.plot(vf[:, 0], pl, c=col[0], label=r"$v_{{\rm f},0}$")
-    for j in range(ndust):
-        plt.plot(vf[:, 1 + j], pl, c=col[j + 1], label=sp_tex[j] + r" $q_1$")
-    plt.plot(vf[:, ndust + 1], pl, c=col[ndust + 1], ls="dashed", label=r"$q_2$ total")
-    plt.yscale("log")
-    plt.xscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel(r"$v_{\rm f}$ [cm s$^{-1}$]")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend(fontsize=8)
-
-    # --- Gamma shape parameter ---
-    plt.figure()
-    plt.plot(bulk["nu"], pl, c=col[0], label=r"$\nu$")
-    plt.plot(bulk["lam"], pl, c=col[1], label=r"$\lambda$ [g]")
-    plt.yscale("log")
-    plt.xscale("log")
-    plt.gca().invert_yaxis()
-    plt.xlabel(r"$\nu$ / $\lambda$")
-    plt.ylabel(r"$p$ [bar]")
-    plt.legend()
-
-    if dTdt is not None:
-        plt.figure()
-        plt.plot(dTdt, pl, c=col[0], label=r"$dT/dt$")
-        plt.yscale("log")
-        plt.gca().invert_yaxis()
-        plt.xlabel(r"$dT/dt$ [K s$^{-1}$]")
-        plt.ylabel(r"$p$ [bar]")
-        plt.legend()
-
-    plt.show()
-
-
-if __name__ == "__main__":
-    main()
+finish(args.save, 'results')

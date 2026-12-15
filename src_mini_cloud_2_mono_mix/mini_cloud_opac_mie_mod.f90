@@ -8,7 +8,7 @@ module mini_cloud_opac_mie_mod
 
   real(dp), parameter :: pi = 4.0_dp*atan(1.0_dp) ! value of pi
   real(dp), parameter :: kb = 1.380649e-16_dp
-  real(dp), parameter :: amu = 1.66053906660e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
+  real(dp), parameter :: amu = 1.66053906892e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
 
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
@@ -30,6 +30,9 @@ module mini_cloud_opac_mie_mod
   logical :: first_call = .True.
   !$omp threadprivate (first_call)
 
+  !! Maximum size parameter for LX-MIE
+  real(dp), parameter :: x_mie_max = 1000.0_dp
+
   public :: opac_mie
   private :: locate, linear_log_interp, m2e, e2m, &
     & read_nk_tables, read_and_interp_nk_table
@@ -48,7 +51,7 @@ contains
 
     real(dp), dimension(n_wl), intent(out) :: k_ext, alb, gg
 
-    integer :: l, n, j
+    integer :: l, n
     real(dp) :: rho, nd_atm, r_c, m_c, N_c, rho_c_t, rho_d_m, m_seed, V_tot
     real(dp) :: x, xsec, q_ext, q_sca, q_abs, g
     real(dp), dimension(n_dust) :: V_mix, rho_c
@@ -90,21 +93,18 @@ contains
     !! Mean particle mass
     m_c = max(rho_c_t/N_c,m_seed)
 
-    !! Effective bulk density of mixture
-    rho_d_m = 0.0_dp
-    do j = 1, n_dust
-      rho_d_m = rho_d_m + (rho_c(j)/rho_c_t) * rho_d(j)
-    end do
+    !! Bulk material volume mixing ratio
+    V_tot = sum(rho_c(:)/rho_d(:)) ! Total condensed volume
+    V_mix(:) = (rho_c(:)/rho_d(:))/V_tot ! Condensed volume mixing ratio
+
+    !! Mean bulk density
+    rho_d_m = rho_c_t/V_tot
 
     !! Mass weighted mean particle size
     r_c = max(((3.0_dp*m_c)/(4.0_dp*pi*rho_d_m))**(1.0_dp/3.0_dp), r_seed)
 
     !! Cross section
     xsec = pi * r_c**2
-    
-    !! Bulk material volume mixing ratio
-    V_tot = sum(rho_c(:)/rho_d(:)) ! Total condensed volume
-    V_mix(:) = (rho_c(:)/rho_d(:))/V_tot ! Condensed volume mixing ratio
 
     do l = 1, n_wl
 
@@ -125,17 +125,16 @@ contains
       if (x < 0.01_dp) then
         !! Use Rayleigh approximation
         call rayleigh(x, N_eff, q_abs, q_sca, q_ext, g)
-      else if (x > 10.0_dp) then
-        call madt(x, N_eff, q_abs, q_sca, q_ext, g)
       else
         !! Call LX-MIE with negative k value
+        !! Size parameter is limited to x_mie_max
         N_eff = cmplx(real(N_eff,dp),-aimag(N_eff),dp)
-        call lxmie(N_eff, x, q_ext, q_sca, q_abs, g)
+        call lxmie(N_eff, min(x, x_mie_max), q_ext, q_sca, q_abs, g)
       end if
 
       !! Calculate the opacity, abledo and mean cosine angle (asymmetry factor)
       k_ext(l) = (q_ext * xsec * N_c)/rho
-      alb(l) = min(q_sca/q_ext, 0.95_dp)
+      alb(l) = min(q_sca/q_ext, 0.99_dp)
       gg(l) = max(g, 0.0_dp)
 
       if (.not. ieee_is_finite(k_ext(l))) k_ext(l) = 0.0_dp
@@ -172,64 +171,6 @@ contains
   end subroutine rayleigh
 
   !! modified anomalous diffraction theory (MADT) valid for x >> 1, |m - 1| << 1
-  subroutine madt(x, ri, q_abs, q_sca, q_ext, g)
-    implicit none
-
-    real(dp), intent(in) :: x
-    complex(dp), intent(in) :: ri
-
-    real(dp), intent(out) :: q_abs, q_sca, q_ext, g
-
-    real(dp) :: n, k, rho, beta, tan_b
-    real(dp) :: C1, C2, eps, q_edge, Cm
-
-    n = real(ri,dp)
-    k = aimag(ri)
-
-    rho = 2.0_dp*x*(n - 1.0_dp)
-    beta = atan(k/(n - 1.0_dp))
-    tan_b = tan(beta)
-
-    if (k < 1.0e-20_dp) then
-      q_sca = 2.0_dp - (4.0_dp/rho)*sin(rho) - (4.0_dp/rho**2)*(cos(rho) - 1.0_dp)
-      q_abs = 0.0_dp
-      q_ext = q_sca
-    else
-      q_ext = 2.0_dp - 4.0_dp * exp(-rho*tan_b)*(cos(beta)/rho)*sin(rho-beta) &
-        & - 4.0_dp*exp(-rho*tan_b)*(cos(beta)/rho)**2*cos(rho-2.0_dp*beta) & 
-        & + 4.0_dp*(cos(beta)/rho)**2*cos(2.0_dp*beta)
-      q_abs = 1.0_dp + 2.0_dp*(exp(-4.0_dp*k*x)/(4.0_dp*k*x)) &
-        & + 2.0_dp*((exp(-4.0_dp*k*x)-1.0_dp)/(4.0_dp*k*x)**2)
-
-      C1 = 0.25_dp * (1.0_dp + exp(-1167.0_dp*k))*(1.0_dp - q_abs)
-
-      eps = 0.25_dp + 0.61_dp*(1.0_dp - exp(-(8.0_dp*pi/3.0_dp)*k))**2
-      C2 = sqrt(2.0_dp*eps*(x/pi))*exp(0.5_dp - eps*(x/pi))*(0.79393_dp*n - 0.6069_dp)
-
-      q_abs = (1.0_dp + C1 + C2)*q_abs 
-
-      q_edge = (1.0_dp - exp(-0.06_dp*x))*x**(-2.0_dp/3.0_dp)
-
-      q_ext = (1.0_dp + 0.5_dp*C2)*q_ext + q_edge
-
-      q_sca = q_ext - q_abs
-
-    end if
-
-    !! Estimate g
-    if (k < 1.0e-20_dp) then
-      Cm = (6.0_dp + 5.0_dp*n**2 + n**4)/(45.0_dp+30.0_dp*n**2)
-    else
-      Cm = (-2.0_dp*k**6+k**4*(13.0_dp-2.0_dp*n**2)+k**2*(2.0_dp*n**4+2.0_dp*n**2-27.0_dp) & 
-        & + 2.0_dp*n**6 + 13.0_dp*n**4 + 27.0_dp*n**2 + 18.0_dp) & 
-        & /(15.0_dp * (4.0_dp*k**4 + 4.0_dp*k**2*(2.0_dp*n**2 - 3.0_dp) + (2.0_dp*n**2 + 3.0_dp)**2))
-    end if
-
-    !! Rayleigh regime, but limit to 0.9 to try get the constant region
-    g = min(Cm * x**2, 0.9_dp)
-
-  end subroutine madt
-
   subroutine read_nk_tables(n_dust, sp, n_wl, wl)
     implicit none
 
@@ -246,43 +187,98 @@ contains
       allocate(nk(n)%n(n_wl))
       allocate(nk(n)%k(n_wl))
 
+      !! Crystalline tables by default, except MgSiO3 (glassy)
       select case(trim(sp(n)))
+      case('C')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'C[s].dat'
+      case('TiC')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'TiC[s].dat'
+      case('SiC')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'SiC[s].dat'
       case('CaTiO3')
         nk(n)%name = sp(n)
         nk(n)%fname = 'CaTiO3[s].dat'
       case('TiO2')
         nk(n)%name = sp(n)
         nk(n)%fname = 'TiO2[s].dat'
+      case('VO')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'VO[s].dat'
       case('Al2O3')
         nk(n)%name = sp(n)
-        nk(n)%fname = 'Al2O3[s].dat'
+        nk(n)%fname = 'Al2O3_cryst[s].dat'
       case('Fe')
         nk(n)%name = sp(n)
         nk(n)%fname = 'Fe[s].dat'
       case('FeO')
         nk(n)%name = sp(n)
-        nk(n)%fname = 'FeO[s].dat'        
-      case('Mg2SiO4') 
+        nk(n)%fname = 'FeO[s].dat'
+      case('Fe2O3')
         nk(n)%name = sp(n)
-        nk(n)%fname = 'Mg2SiO4_amorph[s].dat'
-      case('MgSiO3') 
+        nk(n)%fname = 'Fe2O3[s].dat'
+      case('FeS')
         nk(n)%name = sp(n)
-        nk(n)%fname = 'MgSiO3_amorph[s].dat'
-      case('KCl') 
+        nk(n)%fname = 'FeS[s].dat'
+      case('Mg2SiO4')
         nk(n)%name = sp(n)
-        nk(n)%fname = 'KCl[s].dat'    
-      case('ZnS') 
+        nk(n)%fname = 'Mg2SiO4[s].dat'
+      case('MgSiO3')
         nk(n)%name = sp(n)
-        nk(n)%fname = 'ZnS[s].dat'               
-      case('C') 
+        nk(n)%fname = 'MgSiO3[s].dat'
+      case('MgO')
         nk(n)%name = sp(n)
-        nk(n)%fname = 'C[s].dat'
-      case('H2O') 
+        nk(n)%fname = 'MgO[s].dat'
+      case('SiO2')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'SiO2[s].dat'
+      case('SiO')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'SiO[s].dat'
+      case('Cr')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'Cr[s].dat'
+      case('MnS')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'MnS[s].dat'
+      case('Na2S')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'Na2S[s].dat'
+      case('ZnS')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'ZnS[s].dat'
+      case('KCl')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'KCl[s].dat'
+      case('NaCl')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'NaCl[s].dat'
+      case('S8')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'S8[s].dat'
+      case('H2O')
         nk(n)%name = sp(n)
         nk(n)%fname = 'H2O[s].dat'
-       case('NH3') 
+      case('NH3')
         nk(n)%name = sp(n)
         nk(n)%fname = 'NH3[s].dat'
+      case('CH4')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'CH4[s].dat'
+      case('NH4SH')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'NH4SH[s].dat'
+      case('MgSiO3_amorph')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'MgSiO3_amorph[s].dat'
+      case('SiO2_amorph')
+        nk(n)%name = sp(n)
+        nk(n)%fname = 'SiO2_amorph[s].dat'
+      case default
+        print*, 'read_nk_tables: no nk table for species ', trim(sp(n))
+        error stop 'read_nk_tables: species has no nk table case'
       end select
 
       call read_and_interp_nk_table(n, n_wl, wl)

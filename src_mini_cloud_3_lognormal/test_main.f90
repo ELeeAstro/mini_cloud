@@ -1,6 +1,6 @@
 program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
-  use mini_cloud_3_lognormal_mod, only : mini_cloud_3_lognormal, rho_d, mol_w_sp, reproject_q2
+  use mini_cloud_3_lognormal_mod, only : mini_cloud_3_lognormal, rho_d, mol_w_sp, reproject_q2, q2_floor
   use mini_cloud_vf_mod, only : mini_cloud_vf
   use mini_cloud_opac_mie_mod, only : opac_mie
   use vert_diff_exp_mod, only : vert_diff_exp
@@ -18,7 +18,7 @@ program test_mini_cloud_3
 
   real(dp), parameter :: pi = 4.0_dp * atan(1.0_dp)
   real(dp), parameter :: kb = 1.380649e-16_dp ! erg K^-1 - Boltzmann's constant
-  real(dp), parameter :: amu = 1.66053906660e-24_dp ! g - Atomic mass unit
+  real(dp), parameter :: amu = 1.66053906892e-24_dp ! g - Atomic mass unit
   real(dp), parameter :: R = 8.31446261815324e7_dp
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
@@ -52,7 +52,7 @@ program test_mini_cloud_3
   call progress_begin()
 
   !! time step
-  t_step = 1000.0_dp
+  t_step = 100.0_dp
 
   !! Number of iterations
   n_it = 100000
@@ -74,7 +74,7 @@ program test_mini_cloud_3
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
       !! Wavelengths to calculate opacity
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
@@ -131,7 +131,7 @@ program test_mini_cloud_3
         call mini_cloud_3_lognormal(1, Tl(1), pl(1), grav, mu(1), VMR(1,:), t_step, sp, sp_bg, q_v(1), q_0(1), q_1(1), q_2(1))
 
         !! Calculate settling velocity for this layer
-        call mini_cloud_vf(Tl(1), pl(1), grav, mu(1), VMR(1,:), rho_d, sp_bg, q_0(1), q_1(1), q_2(i), vf_q(1,:))
+        call mini_cloud_vf(Tl(1), pl(1), grav, mu(1), VMR(1,:), rho_d, sp_bg, q_0(1), q_1(1), q_2(1), vf_q(1,:))
 
         !! Calculate the opacity at the weavelength grid
         call opac_mie(1, sp, Tl(1), mu(1), pl(1), q_0(1), q_1(1), rho_d, n_wl, wl(:), k_ext(1,:), ssa(1,:), g(1,:))
@@ -168,7 +168,7 @@ program test_mini_cloud_3
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
 
       !! Wavelengths to calculate opacity
-      wl_e = (/0.260, 0.420, 0.610, 0.850, 1.320, 2.020,2.500,3.500,4.400,8.70,20.00,324.68 /)
+      wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
@@ -190,7 +190,7 @@ program test_mini_cloud_3
       p_bot = 10.0_dp**p_bot
 
       !! Read T-p file and interpolate T
-      open(newunit=u,file='Y_400K_paper/Gao_2018_400_325.txt',action='read')
+      open(newunit=u,file='Y_400K_paper/Gao_2018_400_425.txt',action='read')
       ! Read header
       read(u,*) ; read(u,*)
     ! Find number of lines in file
@@ -241,7 +241,7 @@ program test_mini_cloud_3
       mu(:) = 2.33_dp
 
       !! Assume constant gravity [m s-2]
-      grav = (10.0_dp**(3.25_dp))/100.0_dp
+      grav = (10.0_dp**(4.25_dp))/100.0_dp
 
       !! Number density [cm-3] of layer
       nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))  
@@ -271,14 +271,14 @@ program test_mini_cloud_3
       q0(1) = 1.17e-7_dp * mol_w_sp/mu(nlay)
       q0(2) = 1e-30_dp
       q0(3) = 1e-30_dp
-      q0(4) = 1e-30_dp
+      q0(4) = q2_floor   ! q_2 lower boundary
 
       m_seed = V_seed * rho_d
 
       time = 0.0_dp
       n = 0
 
-      r_c_old(:) = r_seed * 1e-4_dp
+      r_c_old(:) = r_seed * 1e4_dp
 
       do n = 1, n_it
 
@@ -310,7 +310,7 @@ program test_mini_cloud_3
         q_2(:) = q(:,4)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i))
+          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i), rho(i))
         end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
@@ -333,7 +333,7 @@ program test_mini_cloud_3
         q_2(:) = q(:,4)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i))
+          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i), rho(i))
         end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
@@ -362,11 +362,11 @@ program test_mini_cloud_3
         q_2(:) = q(:,4)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i))
+          call reproject_q2(q_0(i), q_1(i), q_2(i), nd_atm(i), rho(i))
         end do
 
         !! Mean mass of particle [g]
-        m_c(:) = max((q_1(:)*rho)/(q_0(:)*nd_atm),m_seed)
+        m_c(:) = max((q_1(:)*rho)/max(q_0(:)*nd_atm,1.0e-300_dp),m_seed)
 
         !! Mass weighted mean radius of particle [um]
         r_c(:) = max(((3.0_dp*m_c(:))/(4.0_dp*pi*rho_d))**(1.0_dp/3.0_dp),r_seed) * 1e4_dp
@@ -387,7 +387,7 @@ program test_mini_cloud_3
 
         !print*, n, time, maxval(del(:)/t_step)
 
-        if ((end .eqv. .True.) .and. (n > int(1e7))) then
+        if ((end .eqv. .True.) .and. (n > int(1e7_dp))) then
           print*, 'exit: ', n, n_it, end
           print*, del(:)
           print*, del(:)/t_step
@@ -406,6 +406,11 @@ program test_mini_cloud_3
 
       do i = 1, nlay
         print*, i, pl(i)/1e5_dp, Tl(i), Kzz(i), q_v(i), q_0(i), q_1(i), q_2(i), r_c(i), vf_q(i,:), q_0(i)*nd_atm(i)
+      end do
+
+      !! Find the opacity of the final state
+      do i = 1, nlay
+        call opac_mie(1, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i), rho_d, n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
       end do
 
       !! mini-cloud test output

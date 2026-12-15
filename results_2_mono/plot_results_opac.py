@@ -1,48 +1,19 @@
-import numpy as np
-import matplotlib.pylab as plt
+import argparse
 
-## Edit this code to plot the example output for testing
-## TODO: add dimensionality to fortran output to avoid annoying editing of this script
+import seaborn as sns
 
-wl = np.loadtxt('opac.txt',max_rows=1)
-nwl = len(wl)
+from common import here, load, load_opac, panel, finish
 
-print(wl)
+parser = argparse.ArgumentParser(description='Plot the opacity, for the same run as tracers.txt')
+parser.add_argument('--save', action='store_true', help='save as png instead of plotting to screen')
+args = parser.parse_args()
 
-data1 = np.loadtxt('opac.txt',skiprows=1)
-it = data1[:,0]
-time = data1[:,1]
-nt = len(time)
+d = load(here/'tracers.txt')
+wl, k_ext, ssa, g = load_opac(here)
+col = sns.color_palette('crest', len(wl))
 
-k_ext = np.zeros((nt,nwl))
-k_ext[:,:] = data1[:,2:2+nwl]
+for y, name, log in ((k_ext, r'$\kappa_{\rm ext}$ [cm$^2$ g$^{-1}$]', True), (ssa, 'single scattering albedo', False), (g, 'asymmetry parameter', False)):
+  fig, ax = panel(d, [(y[:,l], dict(c=col[l], label='{:.2f}'.format(wl[l]))) for l in range(len(wl))], name, log, 12 if log else None)
+  ax.legend(title=r'$\lambda$ [$\mu$m]', fontsize=8)
 
-a = np.zeros((nt,nwl))
-a[:,:] = data1[:,2+nwl:2+nwl+nwl]
-
-g = np.zeros((nt,nwl))
-g[:,:] = data1[:,2+nwl+nwl:]
-
-
-fig, ax1 = plt.subplots()
-for i in range(nwl):
-  plt.plot(time,k_ext[:,i],label='{:.2f}'.format(wl[i]))
-plt.ylabel('$\kappa_{ext}$ [cm$^{2}$ g$^{-1}$]')
-plt.yscale('log')
-plt.legend()
-
-fig, ax1 = plt.subplots()
-for i in range(nwl):
-  plt.plot(time,a[:,i],label='{:.2f}'.format(wl[i]))
-plt.ylabel('a')
-plt.yscale('log')
-plt.legend()
-
-fig, ax1 = plt.subplots()
-for i in range(nwl):
-  plt.plot(time,g[:,i],label='{:.2f}'.format(wl[i]))
-plt.ylabel('g')
-plt.yscale('log')
-plt.legend()
-
-plt.show()
+finish(args.save, 'opac')

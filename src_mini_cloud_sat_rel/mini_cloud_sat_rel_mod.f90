@@ -13,7 +13,7 @@ module mini_cloud_sat_rel_mod
   real(dp), parameter :: twopi = pi * 2.0_dp
 
   real(dp), parameter :: kb = 1.380649e-16_dp
-  real(dp), parameter :: amu = 1.66053906660e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
+  real(dp), parameter :: amu = 1.66053906892e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
   real(dp), parameter :: R = 8.31446261815324e7_dp
 
 
@@ -22,14 +22,14 @@ module mini_cloud_sat_rel_mod
 
 contains 
 
-  subroutine mini_cloud_sat_rel(i, t_step, mol_w_sp, sp, rho_d, & 
+  subroutine mini_cloud_sat_rel(i, t_step, mol_w_sp, mol_w_v, sp, rho_d, &
     & T_in, P_in, rho_in, met, tau_cond, q_v, q_c)
     implicit none
 
     integer, intent(in) :: i
     character(len=20), intent(in) :: sp
     real(dp), intent(in) :: t_step
-    real(dp), intent(in) :: mol_w_sp, rho_d, T_in, P_in, rho_in, met, tau_cond
+    real(dp), intent(in) :: mol_w_sp, mol_w_v, rho_d, T_in, P_in, rho_in, met, tau_cond
     
     real(dp), intent(inout) :: q_v, q_c
 
@@ -45,10 +45,10 @@ contains
     integer, dimension(liwork) :: iwork
 
     !! Work variables
-    real(dp) :: Tl, pl, rho, Rd_v, p_vap, q_s
+    real(dp) :: Tl, pl, rho, Rd_v, p_vap, q_s, nu_key, v2c
     real(dp), dimension(n) :: y
     integer :: ipar
-    real(dp), dimension(2) :: rpar
+    real(dp), dimension(3) :: rpar
 
     !! Convert inputs to cgs units
     Tl = T_in
@@ -59,8 +59,19 @@ contains
     p_vap = p_vap_sp(sp, Tl, pl, met)
 
     !! Equilibrium (sat = 1) vapour mass density rho_s [g cm^-3]
-    Rd_v = R/mol_w_sp
+    Rd_v = R/mol_w_v
     q_s = (p_vap/(Rd_v * Tl))/rho
+
+    !! Key vapour units per formula unit
+    select case(trim(sp))
+    case('Al2O3','Fe2O3','Mg2SiO4','Na2S')
+      nu_key = 2.0_dp
+    case default
+      nu_key = 1.0_dp
+    end select
+
+    !! Vapour mass per condensed mass
+    v2c = nu_key*mol_w_v/mol_w_sp
 
     !! Start time integration
     t_now = 0.0_dp
@@ -76,6 +87,7 @@ contains
     ipar = 0
     rpar(1) = q_s
     rpar(2) = tau_cond
+    rpar(3) = v2c
 
     work(:) = 0.0_dp
     iwork(:) = 0
@@ -175,25 +187,27 @@ contains
 
     real(dp), intent(in) :: x 
     real(dp), dimension(n), intent(inout) :: y
-    real(dp), dimension(2), intent(in) :: rpar
+    real(dp), dimension(3), intent(in) :: rpar
 
     real(dp), dimension(n), intent(out) :: f
 
-    real(dp) :: q_v, q_c, q_s, tau_cond
+    real(dp) :: q_v, q_c, q_s, tau_cond, v2c
 
     !! y(1) = q_v
     !! y(2) = q_c
     !! rpar(1) = q_s
     !! rpar(2) = tau_cond
+    !! rpar(3) = v2c
 
     q_v = max(y(1),1e-30_dp)
     q_c = max(y(2),1e-30_dp)
     q_s = rpar(1)
     tau_cond = rpar(2)
+    v2c = rpar(3)
 
     if (q_v < q_s) then
       !! Vapour is undersaturated - adjust vapour by evaporating from q_c
-      f(1) = min(q_s - q_v, q_c)/tau_cond
+      f(1) = min(q_s - q_v, v2c*q_c)/tau_cond
     else if (q_v > q_s) then
       !! Vapour is supersaturated - adjust vapour by condensing from q_v
       f(1) = -(q_v - q_s)/tau_cond
@@ -202,8 +216,8 @@ contains
       f(1) = 0.0_dp
     end if
 
-    !! RHS of condensate is negative vapour RHS
-    f(2) = -f(1)
+    !! RHS of condensate is negative vapour RHS per condensed mass
+    f(2) = -f(1)/v2c
 
   end subroutine dqdt
 
@@ -353,7 +367,7 @@ contains
       !p_vap =  10.0_dp**(7.611_dp - 11382.0_dp/T) * bar
     case('NaCl')
       ! GGChem 5 polynomial NIST fit
-      p_vap = exp(-2.79146e4_dp/T + 3.46023e1_dp - 3.11287e3_dp*T & 
+      p_vap = exp(-2.79146e4_dp/T + 3.46023e1_dp - 3.11287e-3_dp*T &
         & + 5.30965e-7_dp*T**2 -2.59584e-12_dp*T**3)
     case('S2')
       !--- Zahnle et al. (2016) ---
@@ -551,7 +565,7 @@ contains
         & - 2.0_dp*2.83957e-7_dp*T**3 + 3.0_dp*1.82974e-10_dp*T**4)
     case('NaCl')
       ! GGChem/NIST polynomial NaCl fit in ln(p_vap).
-      L_heat = R/mol_w * (2.79146e4_dp - 3.11287e3_dp*T**2 &
+      L_heat = R/mol_w * (2.79146e4_dp - 3.11287e-3_dp*T**2 &
         & + 2.0_dp*5.30965e-7_dp*T**3 - 3.0_dp*2.59584e-12_dp*T**4)
     case('NH4Cl')
       ! Base-10 inverse-temperature NH4Cl fit.

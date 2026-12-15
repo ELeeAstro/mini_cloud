@@ -7,6 +7,8 @@ module mini_cloud_2_mono_mix_mod
   integer, parameter :: dp = REAL64
   !integer, parameter :: qp = REAL128
 
+  !! Species 1 is the seed material and the only nucleating species
+
   !! Constants
   real(dp), parameter :: pi = 4.0_dp * atan(1.0_dp)
   real(dp), parameter :: kb = 1.380649e-16_dp
@@ -16,10 +18,14 @@ module mini_cloud_2_mono_mix_mod
   real(dp), parameter :: eV = 1.60217663e-12_dp
   real(dp), parameter :: third = 1.0_dp/3.0_dp
   real(dp), parameter :: twothird = 2.0_dp/3.0_dp
-  real(dp), parameter :: sat_tol = 0.01_dp
-  real(dp), parameter :: sat_blend = 0.01_dp
-  real(dp), parameter :: min_phase_timescale = 1.0_dp
-  real(dp), parameter :: atol_scale = 1.0e-6_dp
+
+  !! Seed evaporation smoothing limits (mantle mass in seed masses, undersaturation 1 - S)
+  real(dp), parameter :: seed_mantle_eps = 1.0e-3_dp
+  real(dp), parameter :: seed_sat_ramp = 0.01_dp
+  !! Evaporation is tapered when less than evap_taper_eps seed masses remain
+  real(dp), parameter :: evap_taper_eps = 1.0e-3_dp
+  !! Kn range for blending the continuum and free molecular collision efficiency
+  real(dp), parameter :: coal_Kn_lo = 0.5_dp, coal_Kn_hi = 2.0_dp
   real(dp), parameter :: tracer_floor = 1.0e-30_dp
 
   !! Conversions to dyne
@@ -30,7 +36,7 @@ module mini_cloud_2_mono_mix_mod
 
   !! Global atmospheric variables
   real(dp) :: T, mu, nd_atm, rho, p, grav, Rd, cp
-  real(dp) :: mfp_a, eta_a, nu_a, cT, met, kap_a
+  real(dp) :: mfp_a, eta_a, nu_a, met, kap_a
 
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
@@ -44,9 +50,10 @@ module mini_cloud_2_mono_mix_mod
     real(dp) :: rho_d, mol_w_sp, Rd_v
     real(dp) :: r0, V0, m0, d0, r_seed, m_seed
 
-    real(dp) :: sat, p_vap, vth, sig, D, alp_c, Kn_crit
+    real(dp) :: sat, p_vap, vth, sig, D, alp_c
 
     real(dp) :: mol_w_v, m_v, v2c
+    real(dp) :: nu_key   ! Key vapour units per formula unit
 
     integer :: inuc
     real(dp) :: Nf, alp_nuc, g
@@ -60,7 +67,7 @@ module mini_cloud_2_mono_mix_mod
   !! Cloud properties array
   type(cld_sp), dimension(:), allocatable :: cld
 
-  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, cp, Rd, mfp_a, eta_a, kap_a, nu_a, cT, met, cld, ndust)
+  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, cp, Rd, mfp_a, eta_a, kap_a, nu_a, met, cld, ndust)
 
 
   !! Diameter, LJ potential and molecular weight for background gases
@@ -84,8 +91,16 @@ module mini_cloud_2_mono_mix_mod
   !$omp threadprivate(d_g, LJ_g, molg_g, eta_g)
 
   public :: mini_cloud_2_mono_mix, RHS_mom, jac_dum
-  private :: calc_coal, calc_coag, calc_cond, limit_phase_rates, calc_hom_nuc, calc_seed_evap, &
-    & phase_activity, smooth_rate_limit, p_vap_sp, sig_sp, l_heat_sp, eta_a_mix, kappa_a_mix
+  private :: calc_coal, calc_coag, calc_cond, calc_hom_nuc, calc_seed_evap, &
+    & p_vap_sp, sig_sp, l_heat_sp, eta_a_mix, kappa_a_mix
+
+
+  !! DLSODE message flag, shared between threads
+  logical :: dlsode_msg_set = .False.
+
+
+  !! Absolute tolerance of q_1 relative to q_1 + q_v
+  real(dp), parameter :: atol_q1_rel = 1.0e-12_dp
 
   contains
 
@@ -105,7 +120,8 @@ module mini_cloud_2_mono_mix_mod
     real(dp), dimension(n_in), intent(inout) :: q_v, q_1
     real(dp), intent(out) :: dTdt
 
-    integer :: ncall
+    integer :: ncall, nfail
+    integer, parameter :: max_restart = 3
 
     ! Time controls
     real(dp) :: t_now
@@ -113,18 +129,19 @@ module mini_cloud_2_mono_mix_mod
     ! DLSODE variables
     integer :: n_eq
     real(dp), allocatable, dimension(:) :: y
-    real(dp), allocatable, dimension(:) :: rwork, atol
+    real(dp), allocatable, dimension(:) :: rwork
     integer, allocatable, dimension(:) :: iwork
     integer :: itol, itask, istate, iopt, mf
     integer :: rworkdim, iworkdim
-    real(dp) :: rtol
+    real(dp) :: rtol, atol
+    real(dp), allocatable, dimension(:) :: atol_v
+    integer :: jj
 
     !! Work variables
     integer :: n_bg
     real(dp), allocatable, dimension(:) :: VMR_bg
     real(dp), dimension(n_in) :: q_1_old
     real(dp) :: Q_latent
-    logical :: integration_ok
 
     ndust = n_in
 
@@ -163,7 +180,6 @@ module mini_cloud_2_mono_mix_mod
     rho = (p*mu*amu)/(kb * T) ! Mass density [g cm-3]
 
     !! Thermal velocity
-    cT = sqrt((2.0_dp * kb * T) / (mu * amu))
 
     !! Specific gas constant of layer [erg g-1 K-1]
     Rd = R_gas/mu
@@ -197,10 +213,11 @@ module mini_cloud_2_mono_mix_mod
     mf = 22
     rworkdim = 22 + 9*n_eq + n_eq**2
     iworkdim = 20 + n_eq
-    allocate(rwork(rworkdim), iwork(iworkdim), atol(n_eq))
+    allocate(rwork(rworkdim), iwork(iworkdim))
 
     itol = 2
     rtol = 1.0e-3_dp
+    atol = 1.0e-30_dp               ! Absolute tolerance for each scalar (floor value)
 
     rwork(:) = 0.0_dp
     iwork(:) = 0
@@ -228,44 +245,48 @@ module mini_cloud_2_mono_mix_mod
     !! Limit y values
     y(:) = max(y(:),tracer_floor)
 
-    !! Per-equation absolute tolerances retain a common numerical floor while
-    !! scaling to the initial magnitude of each number, condensate, and vapour
-    !! tracer. Relative tolerance remains dominant away from zero.
-    atol(:) = max(tracer_floor, atol_scale*abs(y(:)))
+
+    !! Absolute tolerance for each tracer
+    allocate(atol_v(n_eq))
+    atol_v(:) = atol
+    do jj = 1, ndust
+      atol_v(1+jj) = max(atol, atol_q1_rel*(y(1+jj) + y(1+ndust+jj)))
+    end do
 
     t_now = 0.0_dp
 
     ! Set the printing flag
     ! 0 = no printing, 1 = printing
-    call xsetf(0)
+    !$omp critical (mini_cloud_xsetf)
+    if (.not. dlsode_msg_set) then
+      call xsetf(0)
+      dlsode_msg_set = .True.
+    end if
+    !$omp end critical (mini_cloud_xsetf)
 
     ncall = 0
-    integration_ok = .false.
+    nfail = 0
 
+    !! Integrate to t_end, restarting from the last good state if DLSODE fails
     do while ((t_now < t_end) .and. (ncall < 100))
 
-      call DLSODE (RHS_mom, n_eq, y, t_now, t_end, itol, rtol, atol, itask, &
+      call DLSODE (RHS_mom, n_eq, y, t_now, t_end, itol, rtol, atol_v, itask, &
         & istate, iopt, rwork, rworkdim, iwork, iworkdim, jac_dum, mf)
 
       ncall = ncall + 1
 
       if (istate == -1) then
-        ! Excess work is recoverable: retain DLSODE's state and continue.
         istate = 2
       else if (istate < 0) then
-        exit
-      else if (t_now >= t_end) then
-        integration_ok = .true.
-        exit
+        nfail = nfail + 1
+        if ((istate == -3) .or. (nfail > max_restart)) exit
+        istate = 1
       end if
 
     end do
 
-    if (.not. integration_ok) then
-      print*, 'dlsode failed: ', istate, ilay, t_now, t_end
-      dTdt = 0.0_dp
-      deallocate(y, rwork, atol, iwork, d_g, LJ_g, molg_g, eta_g, VMR_bg, cld)
-      return
+    if (t_now < t_end) then
+      print*, 'dlsode: incomplete integration (istate, layer, t, t_end): ', istate, ilay, t_now, t_end
     end if
 
     !! Limit y values
@@ -280,7 +301,7 @@ module mini_cloud_2_mono_mix_mod
     Q_latent = sum(cld(:)%lh * (q_1_old(:) - q_1(:)))
     dTdt = -Q_latent/(cp*t_end)
 
-    deallocate(y, rwork, atol, iwork, d_g, LJ_g, molg_g, eta_g, VMR_bg, cld)
+    deallocate(y, rwork, iwork, d_g, LJ_g, molg_g, eta_g, VMR_bg, cld)
 
   end subroutine mini_cloud_2_mono_mix
 
@@ -288,6 +309,7 @@ module mini_cloud_2_mono_mix_mod
     implicit none
 
     integer, intent(in) :: n_eq
+    real(dp) :: avail, phi_evap
     real(dp), intent(in) :: time
     real(dp), dimension(n_eq), intent(in) :: y
     real(dp), dimension(n_eq), intent(out) :: f
@@ -301,6 +323,8 @@ module mini_cloud_2_mono_mix_mod
     real(dp), dimension(ndust) :: rho_c, rho_v, V_mix
     real(dp), dimension(ndust) :: p_v, n_v
     real(dp), dimension(ndust) :: f_nuc_hom, f_cond, f_seed_evap
+    real(dp) :: J_nuc, J_evap
+    real(dp), dimension(ndust) :: dq1
 
     !! In this routine, you calculate the instantaneous new fluxes (f) for each moment
     !! The current values of each moment (y) are typically kept constant
@@ -327,7 +351,7 @@ module mini_cloud_2_mono_mix_mod
     V_tot = sum(rho_c(:)/cld(:)%rho_d) ! Total condensed volume
     V_mix(:) = (rho_c(:)/cld(:)%rho_d)/V_tot ! Condensed volume mixing ratio
 
-    !! Bulk density from total condensed mass divided by total material volume
+    !! Mean bulk density
     rho_d_m = rho_c_t/V_tot
 
     !! Mass weighted mean radius of particle
@@ -342,7 +366,7 @@ module mini_cloud_2_mono_mix_mod
     !! Settling velocity (Stokes regime)
     vf_s = (2.0_dp * beta * grav * r_c**2 * (rho_d_m - rho))/(9.0_dp * eta_a) & 
      & * (1.0_dp &
-     & + ((0.45_dp*grav*r_c**3*rho*rho_d_m)/(54.0_dp*eta_a**2))**(0.4_dp))**(-1.25_dp)
+     & + ((0.45_dp*grav*r_c**3*rho*max(rho_d_m - rho, 0.0_dp))/(54.0_dp*eta_a**2))**(0.4_dp))**(-1.25_dp)
 
     vf = max(vf_s, 1e-30_dp)
 
@@ -352,9 +376,18 @@ module mini_cloud_2_mono_mix_mod
     !! Calculate condensation rate
     call calc_cond(ndust, r_c, Kn, n_v(:), V_mix(:), f_cond)
 
-    !! Smoothly limit phase transfer to the material available outside the
-    !! deadband. This preserves the vapour/condensate stoichiometric exchange.
-    call limit_phase_rates(ndust, N_c, rho_c, rho_v, f_cond)
+    !! Limit evaporation to the mantle mass (seed species) or available mass (other species)
+    do j = 1, ndust
+      if (f_cond(j) < 0.0_dp) then
+        if (j == 1) then
+          avail = max(rho_c(1) - N_c*cld(1)%m_seed, 0.0_dp)
+        else
+          avail = rho_c(j)
+        end if
+        phi_evap = avail/(avail + evap_taper_eps*N_c*cld(1)%m_seed)
+        f_cond(j) = f_cond(j)*phi_evap
+      end if
+    end do
 
     !! Calculate homogenous nucleation rate
     call calc_hom_nuc(ndust, n_v(:), f_nuc_hom)
@@ -369,35 +402,23 @@ module mini_cloud_2_mono_mix_mod
     call calc_coal(r_c, Kn, vf, f_coal)
 
     !! Calculate final net flux rate for each moment and vapour
-    f(1) = (f_nuc_hom(1) + f_seed_evap(1)) + (f_coag + f_coal)*N_c**2
-    f(2:2+ndust-1) = cld(:)%m_seed*(f_nuc_hom(:)  + f_seed_evap(:)) + f_cond(:)*N_c
-    f(2+ndust:) = -cld(:)%m_seed*(f_nuc_hom(:)  + f_seed_evap(:)) - cld(:)%v2c*f_cond(:)*N_c
+    !! Seed evaporation removes whole particles of mean mass
+    J_nuc = f_nuc_hom(1)
+    J_evap = f_seed_evap(1)
+
+    f(1) = J_nuc + J_evap + (f_coag + f_coal)*N_c**2
+
+    !! Condensate change for each species
+    dq1(:) = f_cond(:)*N_c + (rho_c(:)/N_c)*J_evap
+    dq1(1) = dq1(1) + cld(1)%m_seed*J_nuc
+    f(2:2+ndust-1) = dq1(:)
+
+    !! Vapour change for each species
+    f(2+ndust:) = -cld(:)%v2c*dq1(:)
 
     !! Convert f to ratios
     f(1) = f(1)/nd_atm
     f(2:) = f(2:)/rho
-
-    ! Check if condensation from vapour is viable
-    do j = 1, ndust
-      if (rho_v(j)/rho <= 1e-28_dp) then
-        if (f(2+j-1) > 0.0_dp) then
-          f(2+j-1) = 0.0_dp
-          f(2+ndust+j-1) = 0.0_dp
-         !print*, j,'in'
-        end if
-      end if
-    end do
-
-    ! Check if evaporation from condensate is viable
-    do j = 1, ndust
-      if (rho_c(j)/rho <= 1e-28_dp) then
-        if (f(2+ndust+j-1) > 0.0_dp) then
-          f(2+j-1) = 0.0_dp
-          f(2+ndust+j-1) = 0.0_dp
-         !print*, j,'in'
-        end if
-      end if
-    end do
 
   end subroutine RHS_mom
 
@@ -412,32 +433,23 @@ module mini_cloud_2_mono_mix_mod
     real(dp), dimension(ndust), intent(out) :: dmdt
 
     integer :: j
-    real(dp) :: dmdt_low, dmdt_high, Knd, Kn_crit, fx
-    real(dp) :: low_coeff, high_coeff, driving, activity
+    real(dp) :: dmdt_low, Knd, Kn_crit
+    real(dp) :: low_coeff, high_coeff, driving
 
     do j = 1, ndust
 
-      activity = phase_activity(cld(j)%sat)
-      if (activity <= 0.0_dp) then
-        dmdt(j) = 0.0_dp
-        cycle
-      end if
-
       driving = n_v(j) * (1.0_dp - 1.0_dp/cld(j)%sat)
 
-      !! Rate coefficients with the common supersaturation factor removed.
-      low_coeff = 4.0_dp * pi * r_c * cld(j)%D * cld(j)%m0
-      high_coeff = 4.0_dp * pi * r_c**2 * cld(j)%vth * cld(j)%m0 * cld(j)%alp_c
+      !! Rate coefficients without the supersaturation factor
+      !! 1/nu_key formula units per key vapour impact (Helling & Woitke 2006)
+      low_coeff = 4.0_dp * pi * r_c * cld(j)%D * (cld(j)%m0/cld(j)%nu_key)
+      high_coeff = 4.0_dp * pi * r_c**2 * cld(j)%vth * (cld(j)%m0/cld(j)%nu_key) * cld(j)%alp_c
 
       !! Diffusive limited regime (Kn << 1) [g s-1]
       dmdt_low = low_coeff * driving
 
-      !! Free molecular flow regime (Kn >> 1) [g s-1]
-      dmdt_high = high_coeff * driving
-
       !! If evaporation, weight rate by current condensed volume ratio (Woitke et al. 2020)
       if (cld(j)%sat < 1.0_dp) then
-        dmdt_high = dmdt_high * V_mix(j) 
         dmdt_low = dmdt_low * V_mix(j) 
       end if
 
@@ -447,52 +459,13 @@ module mini_cloud_2_mono_mix_mod
       !! Kn' (Woitke & Helling 2003)
       Knd = Kn/Kn_crit
 
-      !! tanh interpolation function
-      fx = 0.5_dp * (1.0_dp - tanh(2.0_dp*log10(Knd)))
-
+      !! Transition regime interpolation (Fuchs & Sutugin 1971)
       !! Mass change rate
-      dmdt(j) = activity * (dmdt_low * fx + dmdt_high * (1.0_dp - fx))
+      dmdt(j) = dmdt_low * fuchs_sutugin(Knd, cld(j)%alp_c)
     end do
 
   end subroutine calc_cond
 
-  !! Smooth, conservative limiter for severely stiff phase exchange
-  subroutine limit_phase_rates(ndust, N_c, rho_c, rho_v, dmdt)
-    implicit none
-
-    integer, intent(in) :: ndust
-    real(dp), intent(in) :: N_c
-    real(dp), dimension(ndust), intent(in) :: rho_c, rho_v
-    real(dp), dimension(ndust), intent(inout) :: dmdt
-
-    integer :: j
-    real(dp) :: raw_rate, rate_cap, available
-    real(dp) :: rho_v_sat, rho_v_target
-
-    do j = 1, ndust
-      raw_rate = dmdt(j)*N_c
-      if (abs(raw_rate) <= tiny(1.0_dp)) cycle
-
-      rho_v_sat = cld(j)%p_vap/(cld(j)%Rd_v*T)
-
-      if (raw_rate > 0.0_dp) then
-        !! Condensation can consume only vapour above the upper deadband edge.
-        rho_v_target = (1.0_dp + sat_tol)*rho_v_sat
-        available = max(0.0_dp, rho_v(j) - rho_v_target)/cld(j)%v2c
-      else
-        !! Evaporation can fill only the deficit below the lower edge, and
-        !! cannot consume more condensed material than is present.
-        rho_v_target = (1.0_dp - sat_tol)*rho_v_sat
-        available = min(rho_c(j), &
-          & max(0.0_dp, rho_v_target - rho_v(j))/cld(j)%v2c)
-      end if
-
-      rate_cap = available/min_phase_timescale
-      raw_rate = smooth_rate_limit(raw_rate, rate_cap)
-      dmdt(j) = raw_rate/N_c
-    end do
-
-  end subroutine limit_phase_rates
 
   !! modified classical nucleation theory (MCNT)
   subroutine calc_hom_nuc(ndust, n_v, J_hom)
@@ -508,7 +481,6 @@ module mini_cloud_2_mono_mix_mod
     real(dp) :: f0, kbT
 
     real(dp) :: alpha, Nf
-    real(dp) :: activity, rho_vap, rho_v_target, J_cap
 
     do j = 1, ndust
 
@@ -517,11 +489,10 @@ module mini_cloud_2_mono_mix_mod
         cycle
       end if
 
-      activity = phase_activity(cld(j)%sat)
-      if (cld(j)%sat > 1.0_dp + sat_tol) then
+      if (cld(j)%sat > 1.0_dp) then
 
         if (cld(j)%sp == 'SiO') then
-          !! Special nucleation rate for SiO (Gail et al. 2016)
+          !! Special nucleation rate for SiO (Gail et al. 2013)
           J_hom(j) = n_v(j)**2 * exp(1.33_dp - 4.40e12_dp / (T**3 * log(cld(j)%sat)**2))
 
         else
@@ -560,15 +531,6 @@ module mini_cloud_2_mono_mix_mod
           J_hom(j) = n_v(j) * tau_gr * Zel * exp(max(-300.0_dp, N_star_1*ln_ss - dg_rt))
         end if
 
-        !! Blend smoothly away from the deadband and limit seed production to
-        !! the excess vapour reservoir on the minimum relaxation timescale.
-        J_hom(j) = activity*J_hom(j)
-        rho_vap = n_v(j)*cld(j)%mol_w_v*amu
-        rho_v_target = (1.0_dp + sat_tol)*cld(j)%p_vap/(cld(j)%Rd_v*T)
-        J_cap = max(0.0_dp, rho_vap - rho_v_target) &
-          & / (cld(j)%m_seed*min_phase_timescale)
-        J_hom(j) = smooth_rate_limit(J_hom(j), J_cap)
-
       else 
         !! Unsaturated, zero nucleation
         J_hom(j) = 0.0_dp
@@ -576,6 +538,41 @@ module mini_cloud_2_mono_mix_mod
     end do
     
   end subroutine calc_hom_nuc
+
+  !! Gravitational collision efficiency
+  pure elemental real(dp) function coal_eff(Kn, Stk) result(E)
+    implicit none
+    real(dp), intent(in) :: Kn, Stk
+    real(dp) :: w
+    w = smootherstep(log(Kn/coal_Kn_lo)/log(coal_Kn_hi/coal_Kn_lo))
+    E = w + (1.0_dp - w)*max(0.0_dp, 1.0_dp - 0.42_dp*max(Stk, 1.0e-300_dp)**(-0.75_dp))
+  end function coal_eff
+
+  pure elemental real(dp) function fuchs_sutugin(x, alpha) result(beta)
+    !! Fuchs & Sutugin (1971) transition regime factor
+    !! x = diffusive/free molecular rate, alpha = sticking coefficient
+    implicit none
+    real(dp), intent(in) :: x, alpha
+    real(dp) :: Kn_v
+    Kn_v = 0.75_dp * alpha * x
+    beta = (1.0_dp + Kn_v)/(1.0_dp + x + 0.377_dp*Kn_v + x*Kn_v)
+  end function fuchs_sutugin
+
+  pure elemental real(dp) function smootherstep(x) result(w)
+    !! Smooth step from 0 to 1
+    implicit none
+    real(dp), intent(in) :: x
+    real(dp) :: t
+    t = min(1.0_dp, max(0.0_dp, x))
+    w = t**3 * (10.0_dp - 15.0_dp*t + 6.0_dp*t**2)
+  end function smootherstep
+
+  pure elemental real(dp) function seed_mantle_weight(m_c, m_seed) result(w)
+    !! 1 when the mantle has evaporated, 0 when it is present
+    implicit none
+    real(dp), intent(in) :: m_c, m_seed
+    w = 1.0_dp - smootherstep((m_c/m_seed - 1.0_dp)/seed_mantle_eps - 1.0_dp)
+  end function seed_mantle_weight
 
   !! Seed particle evaporation
   subroutine calc_seed_evap(ndust, N_c, m_c, J_evap)
@@ -587,7 +584,7 @@ module mini_cloud_2_mono_mix_mod
     real(dp), dimension(ndust), intent(out) :: J_evap
 
     integer :: j
-    real(dp) :: tau_evap, activity, J_raw, J_cap
+    real(dp) :: tau_evap
 
     do j = 1, ndust
 
@@ -596,12 +593,7 @@ module mini_cloud_2_mono_mix_mod
         cycle
       end if
 
-      if (abs(cld(j)%sat - 1.0_dp) <= sat_tol) then
-
-        !! Do not evaporate seed particles inside the equilibrium deadband
-        J_evap(j) = 0.0_dp
-
-      else if (cld(j)%sat > 1.0_dp) then
+      if ((cld(j)%sat >= 1.0_dp)) then
 
         !! If growing or too little number density then evaporation can't take place
         J_evap(j) = 0.0_dp
@@ -610,66 +602,16 @@ module mini_cloud_2_mono_mix_mod
 
         !! Check if average mass is around 0.1% the seed particle mass
         !! This means the core is (probably) exposed to the air and can evaporate freely
-        if (m_c <= (1.001_dp * cld(j)%m_seed)) then
-          tau_evap = 0.1_dp !m_c/abs(f_cond)
-          !! Seed particle evaporation rate [cm-3 s-1]
-          activity = phase_activity(cld(j)%sat)
-          J_raw = -activity*N_c/tau_evap
-          J_cap = N_c/min_phase_timescale
-          J_evap(j) = smooth_rate_limit(J_raw, J_cap)
-        else
-          !! There is still some mantle to evaporate from
-          J_evap(j) = 0.0_dp
-        end if
+        tau_evap = 0.1_dp
+        J_evap(j) = -N_c/tau_evap * seed_mantle_weight(m_c, cld(j)%m_seed) &
+          & * smootherstep((1.0_dp - cld(j)%sat)/seed_sat_ramp)
 
       end if
     end do
 
   end subroutine calc_seed_evap
 
-  !! Exact zero in the deadband, followed by a C2 quintic transition to
-  !! the full physical rate over sat_blend on either side.
-  pure elemental real(dp) function phase_activity(sat) result(weight)
-    implicit none
 
-    real(dp), intent(in) :: sat
-    real(dp) :: x
-
-    if (sat > 1.0_dp + sat_tol) then
-      x = (sat - (1.0_dp + sat_tol))/sat_blend
-    else if (sat < 1.0_dp - sat_tol) then
-      x = ((1.0_dp - sat_tol) - sat)/sat_blend
-    else
-      weight = 0.0_dp
-      return
-    end if
-
-    x = min(1.0_dp, max(0.0_dp, x))
-    weight = x**3 * (10.0_dp - 15.0_dp*x + 6.0_dp*x**2)
-
-  end function phase_activity
-
-  !! Differentiable magnitude limiter: asymptotes to rate_cap while retaining
-  !! the sign and the weak-rate limit smooth_rate_limit(rate) ~= rate.
-  pure elemental real(dp) function smooth_rate_limit(rate, rate_cap) result(rate_limited)
-    implicit none
-
-    real(dp), intent(in) :: rate, rate_cap
-    real(dp) :: ratio
-
-    if ((rate_cap <= 0.0_dp) .or. (abs(rate) <= tiny(1.0_dp))) then
-      rate_limited = 0.0_dp
-      return
-    end if
-
-    if (abs(rate) >= 50.0_dp*rate_cap) then
-      ratio = 50.0_dp
-    else
-      ratio = abs(rate)/rate_cap
-    end if
-    rate_limited = sign(rate_cap*tanh(ratio), rate)
-
-  end function smooth_rate_limit
 
   !! Particle-particle Brownian coagulation
   subroutine calc_coag(m_c, r_c, beta, f_coag)
@@ -710,14 +652,8 @@ module mini_cloud_2_mono_mix_mod
     d_vf = eps * vf
 
     !! Calculate E
-    if (Kn >= 1.0_dp) then
-      !! E = 1 when Kn > 1
-      E = 1.0_dp
-    else
-      !! Calculate Stokes number
-      Stk = (vf * d_vf)/(grav * r_c)
-      E = max(0.0_dp,1.0_dp - 0.42_dp*Stk**(-0.75_dp))
-    end if
+    Stk = (vf * d_vf)/(grav * r_c)
+    E = coal_eff(Kn, Stk)
 
     !! Coalesence flux (Zeroth moment) [cm3 s-1]
     f_coal = -2.0_dp*pi*r_c**2*d_vf*E
@@ -733,6 +669,15 @@ module mini_cloud_2_mono_mix_mod
 
     integer :: j
 
+    !! Species with missing vapour pressure or latent heat data
+    do j = 1, ndust
+      select case(trim(sp_in(j)))
+      case('Fe2O3','MgS','SiS')
+        print*, 'mini_cloud_2_mono_mix: no vapour pressure data for species ', trim(sp_in(j))
+        error stop 'mini_cloud_2_mono_mix: unsupported condensate species (no vapour pressure data)'
+      end select
+    end do
+
     !! Allocate global cld type array
     allocate(cld(ndust))
 
@@ -744,6 +689,9 @@ module mini_cloud_2_mono_mix_mod
       cld(j)%sp = sp_in(j)
 
       !! Calculate the basic cloud properties
+      !! Key vapour units per formula unit
+      cld(j)%nu_key = 1.0_dp
+
       select case(trim(cld(j)%sp))
 
       case('C')
@@ -801,7 +749,8 @@ module mini_cloud_2_mono_mix_mod
 
         ! Key reaction: 2 Al + 3 H2O -> Al2O3[s] + 3 H2
         cld(j)%mol_w_v = 26.98153860_dp
-        cld(j)%v2c = 2.0_dp*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%nu_key = 2.0_dp
+        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
 
       case('TiO2')
 
@@ -858,7 +807,8 @@ module mini_cloud_2_mono_mix_mod
 
         ! Key reaction: 2 Fe + 3 H2O -> Fe2O3[s] + 3 H2
         cld(j)%mol_w_v = 55.845_dp
-        cld(j)%v2c = 2.0_dp*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%nu_key = 2.0_dp
+        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
 
       case('FeS')
 
@@ -880,7 +830,8 @@ module mini_cloud_2_mono_mix_mod
 
         ! Key reaction: 2 Mg + SiO + 3 H2O -> Mg2SiO4[s] + 3 H2
         cld(j)%mol_w_v = 24.305_dp
-        cld(j)%v2c = 2.0_dp*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%nu_key = 2.0_dp
+        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
 
       case('MgSiO3')
 
@@ -981,7 +932,8 @@ module mini_cloud_2_mono_mix_mod
 
         ! Key reaction: 2 Na + H2S -> Na2S[s] + H2
         cld(j)%mol_w_v = 22.98976928_dp
-        cld(j)%v2c = 2.0_dp*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%nu_key = 2.0_dp
+        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
 
       case('ZnS')
 
@@ -1162,8 +1114,7 @@ module mini_cloud_2_mono_mix_mod
       cld(j)%D = 5.0_dp/(16.0_dp*Avo*cld(j)%d0**2*rho) * &
         & sqrt((R_gas*T*mu)/(2.0_dp*pi) * (cld(j)%mol_w_v + mu)/cld(j)%mol_w_v)
 
-      !! Surface tension is only used by homogeneous nucleation. Requiring it
-      !! for non-nucleating condensates unnecessarily rejects valid species.
+      !! Surface tension is only needed for nucleating species
       if (cld(j)%inuc == 1) then
         cld(j)%sig = sig_sp(cld(j)%sp, T)
       else
@@ -1174,7 +1125,8 @@ module mini_cloud_2_mono_mix_mod
       cld(j)%Rd_v = R_gas/cld(j)%mol_w_v
 
       !! Latent heat of species [erg g-1]
-      cld(j)%lh = l_heat_sp(cld(j)%sp, T, cld(j)%mol_w_sp)
+      !! Convert from per key vapour unit to per formula unit
+      cld(j)%lh = cld(j)%nu_key * l_heat_sp(cld(j)%sp, T, cld(j)%mol_w_sp)
 
       !! Calculate g factor for condensation
       !cld(j)%g = (cld(j)%D*cld(j)%lh*cld(j)%m0)/(kap_a*T) * (cld(j)%lh/(cld(j)%Rd_v*T) - 1.0_dp) + cld(j)%Rd_v*T
@@ -1182,6 +1134,13 @@ module mini_cloud_2_mono_mix_mod
 
     end do
 
+    !! Only species 1 can nucleate
+    if (cld(1)%inuc /= 1) then
+      error stop 'mini_cloud_2_mono_mix: species 1 must be the nucleating seed species (C, TiO2, SiO, KCl or NaCl)'
+    end if
+    if (any(cld(2:)%inuc == 1)) then
+      error stop 'mini_cloud_2_mono_mix: only one nucleating species is supported; list it first'
+    end if
 
   end subroutine cloud_sp
 
@@ -1736,7 +1695,7 @@ module mini_cloud_2_mono_mix_mod
 
         !! Pavlov (2017,2019)
         lam_g(n) = -688.0_dp + 591.4_dp*sqrt(T) + 23.64_dp*T &
-          & - 0.2095_dp*T**1.5 + 1.0979e-3_dp*T**2
+          & - 0.2095_dp*T**1.5_dp + 1.0979e-3_dp*T**2
 
       case('H2O')
 
@@ -1766,8 +1725,8 @@ module mini_cloud_2_mono_mix_mod
       case('O2')
 
         !! Pavlov (2017,2019)
-        lam_g(n) = -3169.0_dp + 735.7_dp*sqrt(T) - 53.83*T & 
-          & + 2.583_dp*T**1.5 - 0.05325_dp*T**2 + 4.083e-4*T**2.5
+        lam_g(n) = -3169.0_dp + 735.7_dp*sqrt(T) - 53.83_dp*T &
+          & + 2.583_dp*T**1.5_dp - 0.05325_dp*T**2 + 4.083e-4_dp*T**2.5_dp
 
       case('NH3')
 
@@ -1944,7 +1903,7 @@ module mini_cloud_2_mono_mix_mod
     eta_out = 0.0_dp
     do i = 1, n_bg
       do j = 1, n_bg
-        Eij = ((2.0_dp*sqrt(molg_g(i)*molg_g(j)))/(molg_g(i) + molg_g(j)))**0.375
+        Eij = ((2.0_dp*sqrt(molg_g(i)*molg_g(j)))/(molg_g(i) + molg_g(j)))**0.375_dp
         part = (y(i)*y(j))/(sqrt(eta_g(i)*eta_g(j))) * Eij
         eta_out = eta_out + part
       end do

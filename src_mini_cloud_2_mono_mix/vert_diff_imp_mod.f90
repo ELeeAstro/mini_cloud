@@ -5,7 +5,7 @@ module vert_diff_imp_mod
   integer, parameter :: dp = REAL64
 
   ! -------- Numerics / constants --------
-  real(dp), parameter :: qmin   = 1.0e-30_dp
+  real(dp), parameter :: qmin   = 1.0e-99_dp
   real(dp), parameter :: eps    = 1.0e-300_dp
   real(dp), parameter :: R_gas  = 8.31446261815324e7_dp   ! erg/mol/K
 
@@ -14,8 +14,8 @@ module vert_diff_imp_mod
   ! THETA = 1.0_dp -> Backward Euler (L-stable)
   real(dp), parameter :: THETA  = 0.5_dp
 
+  private
   public  :: vert_diff_imp
-  private :: harm_mean, tridiag_factor, tridiag_solve_fact
 
 contains
 

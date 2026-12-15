@@ -1,67 +1,57 @@
+import argparse
+
 import numpy as np
-import matplotlib.pylab as plt
+import seaborn as sns
 
+from common import here, sat_rel, mix, label, load, panel, finish
 
+parser = argparse.ArgumentParser(description='Plot the tracers of the column (or example 1) test')
+parser.add_argument('file', nargs='?', default=here/'tracers.txt')
+parser.add_argument('--save', action='store_true', help='save as png instead of plotting to screen')
+args = parser.parse_args()
 
-kb = 1.380649e-23
-amu = 1.66053906892e-27
-R_gas = 8.31446261815324
+d = load(args.file)
+sp = [label(s) for s in d['sp']]
+nsp = len(sp)
+col = sns.color_palette('colorblind')
 
-fname = 'tracers.txt'
-data = np.loadtxt(fname)
+# Mass mixing ratios
+lines = []
+for j in range(nsp):
+  lines.append((d['q_v'][:,j], dict(c=col[j], label=sp[j] + r' $q_{\rm v}$')))
+  lines.append((d['q_1'][:,j], dict(c=col[j], ls='dashed', label=sp[j] + (r' $q_{\rm c}$' if sat_rel else r' $q_1$'))))
+  lines.append((d['q_s'][:,j], dict(c=col[j], ls='dotted', label=sp[j] + r' $q_{\rm s}$')))
+panel(d, lines, r'$q$ [g g$^{-1}$]', decades=12)
 
-#t, time, T_in, P_in, grav_in, mu_in, VMR_in(:), q_v, q_0, q_1, v_f
-time = data[:,1]
-T = data[:,2]
-P = data[:,3]
-grav = data[:,4]
-mu = data[:,5]
-q_v = data[:,-4]
-q_0 = data[:,-3]
-q_1 = data[:,-2]
-v_f = data[:,-1]
+# Number density and radius
+if sat_rel:
+  panel(d, [(d['N_c'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], r'$N_{\rm c}$ [cm$^{-3}$]', decades=12)
+  panel(d, [(d['r_c'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], r'$r_{\rm med}$ [$\mu$m]')
+else:
+  panel(d, [(d['N_c'], dict(c=col[0]))], r'$N_{\rm c}$ [cm$^{-3}$]', decades=12)
+  panel(d, [(d['r_c'], dict(c=col[1]))], r'$r_{\rm c}$ [$\mu$m]')
 
-rho_d = 4.23
-nd_atm = P/(kb*T)  
-rho = (P*mu*amu)/(kb * T) 
+# Settling velocity, v_f,1 is the same for every species in the mixed schemes
+vf = d['vf']
+if mix and vf.shape[1] > 1:
+  vf = np.delete(vf, np.s_[2:1+nsp], axis=1)
+nvf = vf.shape[1]
+names = sp if sat_rel else [r'$v_{{\rm f},%d}$' % j for j in range(nvf)]
+panel(d, [(vf[:,j], dict(c=col[j], label=names[j])) for j in range(nvf)], r'$v_{\rm f}$ [cm s$^{-1}$]')
 
-m_c = (q_1*rho)/(q_0*nd_atm)
-r_c = ((3.0*m_c)/(4.0*np.pi*rho_d*1000.0))**(1.0/3.0) * 1e6
+# Volume fraction
+if mix:
+  panel(d, [(d['V_mix'][:,j], dict(c=col[j], label=sp[j])) for j in range(nsp)], 'volume fraction', decades=6)
 
-fig, ax1 = plt.subplots()
-ax1.plot(time, T, ls='dashed', c='red', label='T')
-ax1.set_ylabel('T [K]')
-ax1.set_xlabel('Time [s]')
-ax1.legend(loc=1)
-ax2 = ax1.twinx()
-ax2.plot(time, q_v, c='blue', label='q_v')
-ax2.plot(time, q_0, c='black', label='q_0')
-ax2.plot(time, q_1, c='grey', label='q_1')
-ax2.set_ylabel('q')
-ax2.legend(loc=2)
-plt.yscale('log')
+# Width of the size distribution
+if 'nu' in d:
+  panel(d, [(d['nu'], dict(c=col[4]))], r'$\nu$')
+if 'lnsig_m' in d:
+  panel(d, [(np.exp(d['lnsig_m']/3.0), dict(c=col[4]))], r'$\sigma_{\rm g}$ (radius)', log=False)
 
-fig, ax1 = plt.subplots()
-ax1.plot(time, T, ls='dashed', c='red', label='T')
-ax1.set_ylabel('T [K]')
-ax1.set_xlabel('Time [s]')
-ax1.legend(loc=1)
-ax2 = ax1.twinx()
-ax2.plot(time, v_f, c='blue', label='v_f')
-ax2.set_ylabel('v_f [m s$^{-1}$]')
-ax2.legend(loc=2)
-plt.yscale('log')
+# Temperature
+panel(d, [(d['T'], dict(c=col[3]))], r'$T$ [K]', log=False)
+if mix:
+  panel(d, [(d['dTdt'], dict(c=col[3]))], r'$dT/dt$ [K s$^{-1}$]', log=False)
 
-fig, ax1 = plt.subplots()
-ax1.plot(time, T, ls='dashed', c='red', label='T')
-ax1.set_ylabel('T [K]')
-ax1.set_xlabel('Time [s]')
-ax1.legend(loc=1)
-ax2 = ax1.twinx()
-ax2.plot(time, m_c, c='blue', label='m_c')
-ax2.plot(time, r_c, c='black', label='r_c')
-ax2.set_ylabel('m,r')
-ax2.legend(loc=2)
-plt.yscale('log')
-
-plt.show()
+finish(args.save, 'results')
