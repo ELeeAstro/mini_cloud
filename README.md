@@ -141,6 +141,22 @@ The vapours each species needs, with their integer units per formula unit, are s
 - FeO is much less stable than Fe in hydrogen-rich gas, and MgO less stable than Mg2SiO4, so they should not form next to them.
 - Example 4 of the `_mix` schemes and `sat_rel` is the L-T case with CaTiO3, MgSiO3, SiO and Ca added. `tracers.txt` has the key vapour of each species, so shared vapours are repeated. Do not sum these columns.
 
+### Vapour pressures
+
+In the `_mix` schemes and `sat_rel` the vapour pressure is that of the key vapour over the condensate, e.g. SiO over SiO2[s]. The curves and latent heats are in `p_vap_sp` and `l_heat_sp` (`latent_heat_sp` in `sat_rel`):
+
+| Species | Source |
+|---|---|
+| TiO2, CaTiO3, VO, Al2O3, Fe, FeS, FeO, Mg2SiO4, MgSiO3, MgO, SiO2, MnS, MgS, ZnS | fits to [FastChem 4](https://github.com/NewStrangeWorlds/FastChem) (Kitzmann et al. 2024, MNRAS, 527, 7263) with the abundances of Amarsi & Grevesse (2026). TiO2 and VO are the fit of the molecule times the total gas / molecule ratio, ZnS uses the solid data of Barin (1995) |
+| NH4Cl, NH4SH | equilibrium constants (JANAF and Lewis 1969), with all N as NH3 |
+| others | vapour pressure of the molecule or atom, references in the source |
+
+- The fits are for hydrogen-rich gas with solar C/O (0.59) and depend on `met`. They were made for [M/H] = -2 to +2.
+- At solar the condensation temperatures are within about 35 K of FastChem for 1e-3 to 100 bar. TiO2 and Al2O3 can be 70-80 K too low at [M/H] = +2.
+- The vapour pressure over NH4Cl and NH4SH is at most 1e5 bar, to keep the solver stable in hot layers.
+- If NH4Cl and KCl are used together, use Cl - K as the HCl supply, as KCl takes up to 57% of the Cl at solar.
+- The single species schemes keep the vapour pressure of the molecule.
+
 ### Other schemes
 
 The other schemes have similar calls:

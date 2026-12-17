@@ -10,8 +10,8 @@ The full expression is calculated from Clausius-Clapeyron:
 
     L = (R_gas / mol_w) * T**2 * d ln(p_vap) / dT
 
-The linear expression keeps only the leading -A/T term in ln(p_vap), which
-matches the approximation used by the current Fortran l_heat_sp routines.
+The Fortran l_heat_sp routines use the full expression. The linear expression
+keeps only the leading -A/T term in ln(p_vap), for comparison.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def build_species() -> dict[str, SpeciesFit]:
         "Na2S": log10_fit("Na2S", 78.0445, 8.550 - 13889.0 / T, 13889.0, "metallicity term is omitted because it differentiates to zero with respect to T"),
         "ZnS": log10_fit("ZnS", 97.445, 12.90 - 15803.0 / T, 15803.0, "Zn over ZnS, metallicity term is omitted because it differentiates to zero with respect to T"),
         "KCl": exp_fit("KCl", 74.551, -2.69250e4 / T + 33.9574 - 2.04903e-3 * T - 2.83957e-7 * T**2 + 1.82974e-10 * T**3, 2.69250e4),
-        "NaCl": exp_fit("NaCl", 58.443, -2.79146e4 / T + 34.6023 - 3.11287e3 * T + 5.30965e-7 * T**2 - 2.59584e-12 * T**3, 2.79146e4),
+        "NaCl": exp_fit("NaCl", 58.443, -2.79146e4 / T + 34.6023 - 3.11287e-3 * T + 5.30965e-7 * T**2 - 2.59584e-12 * T**3, 2.79146e4),
         "S2": exp_fit("S2", 64.132, sp.Piecewise((27.0 - 18500.0 / T, T < 413.0), (16.1 - 14000.0 / T, True)), sp.Piecewise((18500.0, T < 413.0), (14000.0, True))),
         "S8": exp_fit("S8", 256.528, sp.Piecewise((20.0 - 11800.0 / T, T < 413.0), (9.6 - 7510.0 / T, True)), sp.Piecewise((11800.0, T < 413.0), (7510.0, True))),
         "NH4Cl": log10_fit("NH4Cl", 53.4915, 18.65 - 9173.0 / T, 9173.0, "HCl over NH4Cl, pressure and metallicity terms are omitted because they differentiate to zero with respect to T"),

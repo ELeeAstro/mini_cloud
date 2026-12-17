@@ -45,19 +45,19 @@ def p_vap(sp, T, p):
   if sp == 'KCl':
     return np.exp(-2.69250e4/T + 3.39574e+1 - 2.04903e-3*T - 2.83957e-7*T**2 + 1.82974e-10*T**3)
   if sp == 'ZnS':
-    return np.exp(-4.75507888e4/T + 3.66993865e1 - 2.49490016e-3*T + 7.29116854e-7*T**2 - 1.12734453e-10*T**3)
+    return 10.0**(12.90 - 15803.0/T) * bar
   if sp == 'TiO2':
-    return np.exp(-7.70443e4/T + 4.03144e1 - 2.59140e-3*T + 6.02422e-7*T**2 - 6.86899e-11*T**3)
+    return np.exp(-7.70443e4/T + 4.03144e1 - 2.59140e-3*T + 6.02422e-7*T**2 - 6.86899e-11*T**3) * (1.0 + 10.0**(4.87 - 6392.0/T))
   if sp == 'CaTiO3':
-    return 10.0**(30.24 - 72160.0/T - np.log10(p/bar)) * bar
+    return 10.0**(25.47 - 64690.0/T - np.log10(p/bar)) * bar * (1.0 + 10.0**(4.87 - 6392.0/T))
   if sp == 'Al2O3':
-    return 10.0**(17.7 - 45892.6/T) * bar
+    return (10.0**(15.16 - 40520.0/T) + 10.0**(7.67 - 26432.0/T + 0.5*np.log10(p/bar))) * bar
   if sp == 'Fe':
-    return 10.0**(7.23 - 20995.0/T) * bar
+    return 10.0**(8.54 - 21855.0/T - 5.15e-4*T) * bar
   if sp == 'Mg2SiO4':
-    return 10.0**(14.88 - 32488.0/T - 0.2*np.log10(p/bar)) * bar
+    return 10.0**(20.75 - 41429.0/T - 2.50e-4*T - 0.5*np.log10(p/bar)) * bar
   if sp == 'MgSiO3':
-    return 10.0**(13.43 - 28665.0/T) * bar
+    return 10.0**(32.67 - 57930.0/T - 1.26e-3*T - np.log10(p/bar)) * bar
   return np.full(len(T), np.nan)
 
 

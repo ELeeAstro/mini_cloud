@@ -165,6 +165,13 @@ Details that are easy to break:
 - Single schemes assume the solid evaporates to the same molecule. For Al2O3 or the silicates use `_mix`.
 - Lower boundary, from abundances per H atom (Amarsi & Grevesse 2026): `q0 = eps*mol_w_v/W_H`, with `W_H` = 1.371 amu of gas per H atom at solar. Do not use abundances per H atom as volume mixing ratios.
 
+### Vapour pressures
+
+- In `_mix` and sat_rel `p_vap` is the key vapour over the condensate, e.g. SiO over SiO2[s], so S = p_key/p_vap. Do not use the pressure of the molecule (e.g. SiO2 gas over SiO2[s]) if the key vapour is something else.
+- Most are fits to FastChem 4 (Kitzmann et al. 2024) with Amarsi & Grevesse (2026) abundances, see the table in `README.md`. SiO[s] condensation and MnH gas were left out.
+- `_mix` and sat_rel have the same curves, except NH4SH, where sat_rel has its own routine. The single schemes keep the molecule curves.
+- KCl stays the KCl molecule. Na2S removes the Na below the KCl cloud, so the Cl is HCl and most K is KCl or K2Cl2. Gas only FastChem runs with Na give a KCl condensation temperature that is 30-50 K too low.
+
 ## 5. Numerics
 
 | Item | Setting |
@@ -222,6 +229,7 @@ Identical files, check with `md5`:
 | `cli_progress`, `lxmie`, `vert_adv_csl_mass`, `vert_adv_exp`, `vert_diff_imp` | all 9 |
 | `dlsode.f` | all 8 |
 | `gamma_mod` | `3_gamma`, `3_gamma_mix` |
+| `common.py`, `plot_paper.py` in `results_*` | all 9 |
 | `mini_cloud_opac_mie_mod` | the four `_mix`; `2_exp`, `3_gamma` and `3_lognormal` |
 
 ## 7. How to change the code
@@ -233,7 +241,7 @@ Identical files, check with `md5`:
 5. Update `README.md` and this file if an interface, process or limit changed.
 6. Commit only when asked. Do not push unless asked. Keep code and saved results in separate commits.
 
-To add a species, add it in each place: properties (`cloud_sp`), its vapours (`n_v`, `vap`, `nu`, `mol_w_v`), also in `vapour_sp` of sat_rel, `p_vap_sp`, `l_heat_sp`, surface tension if it nucleates, the n,k table, and sat_rel if needed.
+To add a species, add it in each place: properties (`cloud_sp`), its vapours (`n_v`, `vap`, `nu`, `mol_w_v`), also in `vapour_sp` of sat_rel, `p_vap_sp`, `l_heat_sp`, surface tension if it nucleates, the n,k table, and sat_rel if needed. The curves are also in `results_*/common.py` (saturation lines in the plots) and `tools/latent_heat_from_pvap.py`.
 
 ### Tests
 
