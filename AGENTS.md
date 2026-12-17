@@ -159,7 +159,7 @@ Details that are easy to break:
 - The vapours of each condensate are set in `cloud_sp`, and in `vapour_sp` for sat_rel. Keep them the same. A vapour must have the same `mol_w_v` in every condensate.
 - `sp_v` and `q_v0` are optional. Without them each condensate has only its own key vapour, and two condensates with the same key vapour stop the run.
 - Vapours not in `sp_v` are taken as undepleted, except the key vapour, which must be there.
-- CaTiO3 has TiO2 as the key vapour, all Ti gas is taken as TiO2.
+- CaTiO3 has TiO2 as the key vapour. `q_v` of TiO2 is all the Ti gas, and the vapour pressures of TiO2 and CaTiO3 include the total Ti / TiO2 gas ratio. VO is treated in the same way.
 - `_mix`: species 1 makes the seeds and is the only one that nucleates (TiO2, SiO, C, KCl or NaCl). All species share one particle population.
 - Single schemes: the host sets the module variables `rho_d` and `mol_w_sp` before the first call. They are shared between threads.
 - Single schemes assume the solid evaporates to the same molecule. For Al2O3 or the silicates use `_mix`.
@@ -258,12 +258,16 @@ Tell the user if their question depends on one of these.
 | gamma | nu is found without the cut-off at m_seed, mean mass is 1.4-2.5 times off for very broad distributions |
 | lognormal, exp | lognormal has no cut-off at m_seed, exp has no loss of N by partial evaporation |
 | All 8 | no Kelvin effect, compact spheres only |
-| ZnS, FeS, FeO, MgO, SiO2 in `_mix` and sat_rel | the vapour pressure is for the molecule but the key vapour is the metal, so it is far too low (ZnS about 10^10). With a shared vapour they take it from the other condensates, e.g. FeS from Fe |
-| MgSiO3 | hardly forms next to Mg2SiO4 (0.3% of its mass or less in example 4), as its vapour pressure curve is higher at cloud temperatures. Runs normally use one Mg silicate, so this is accepted |
-| Mg2SiO4, MgSiO3 | latent heat too low (about 25% and 50%), only affects `dTdt` |
-| TiO2 and KCl | all Ti is treated as TiO2 gas and all K as KCl gas, there is no gas phase chemistry |
+| FeS | grows only from Fe vapour. The reaction of H2S with solid Fe, which makes FeS below about 650 K at solar, is not included |
+| TiO2, CaTiO3, VO, Al2O3, FeO, FeS, MgO, MgS, SiO2, Mg2SiO4, MgSiO3 | vapour pressures are fits to FastChem with solar C/O (0.59), they are too low for C/O near 1 |
+| TiO2 and KCl | all Ti is treated as TiO2 gas in the nucleation and growth rates, and all K as KCl gas, there is no gas phase chemistry |
+| NH4Cl, NH4SH | vapour pressures assume that all N is NH3, less NH3 from mixing makes them condense about 10 K lower per factor of 10 |
+| NH4Cl with KCl | KCl takes up to 57% of the Cl at solar, which is not removed from the HCl vapour. Use Cl - K for the HCl supply (`q0`, `q_v0`) when both are included |
+| Cr | no Cr2O3, which condenses before Cr from about 10x solar |
+| Na2S | assumes that the silicates and Al2O3 have settled out, in equilibrium the Na goes into albite first |
+| TiC, SiC | vapour pressures are far too low for oxygen-rich gas, where C is in CO or CH4 |
 | TiC | has its own Ti vapour, not shared with TiO2 and CaTiO3 |
-| Fe2O3, MgS, SiS | no vapour pressure, the `_mix` schemes stop |
+| Fe2O3, SiS | no vapour pressure, the `_mix` schemes stop |
 
 The treatment of K and Ti gas is an accepted approximation. The others are not decided: do not fix them as part of another change.
 

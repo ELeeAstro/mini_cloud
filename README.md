@@ -125,16 +125,20 @@ The vapours each species needs, with their integer units per formula unit, are s
 | Mg2SiO4 | 2 Mg, 1 SiO |
 | MgSiO3 | 1 Mg, 1 SiO |
 | Al2O3, Na2S | 2 Al, 2 Na |
-| FeO, FeS, MgO, SiO2, MnS, ZnS | 1 Fe, 1 Fe, 1 Mg, 1 SiO, 1 Mn, 1 Zn |
-| NH4Cl, NH4SH, H2SO4 | 1 HCl, 1 H2S, 1 SO3 |
+| FeS | 1 Fe, 1 H2S |
+| FeO, MgO, MgS, SiO2, MnS, ZnS | 1 Fe, 1 Mg, 1 Mg, 1 SiO, 1 Mn, 1 Zn |
+| NH4Cl | 1 HCl, 1 NH3 |
+| NH4SH | 1 H2S, 1 NH3 |
+| H2SO4 | 1 SO3 |
 | others | the same molecule as the condensate |
 
-- The key vapour of each species must be in `sp_v`. Other vapours that are not in `sp_v` are assumed to be undepleted. H2O, and H2S for the sulphides, are always assumed to be undepleted.
+- The key vapour of each species must be in `sp_v`. Other vapours that are not in `sp_v` are assumed to be undepleted. H2O, and H2S for the sulphides other than FeS, are always assumed to be undepleted.
 - Growth uses all the vapours of a species and the scarcest one limits the rate. S is reduced as the second vapour is depleted, e.g. S(Mg2SiO4) by (SiO/SiO_0)^(1/2).
 - Growing species share the collisions of a vapour, weighted by 1 - 1/S. Far above saturation the shares are equal, as in the growth rates of Helling et al. (2008) and Woitke et al. (2020), but no collision is counted twice.
 - All the Ti gas is treated as TiO2, so CaTiO3 uses TiO2 (79.866 g mol-1) as the key vapour, not Ca as in older versions.
-- Use one Mg silicate per run. With the present vapour pressure curves MgSiO3 hardly forms next to Mg2SiO4 (0.3% of its mass or less in the L-T case).
-- The vapour pressures of FeO, FeS, MgO and SiO2 are far too low, so they would take too much of a shared vapour. Do not combine them with Fe, SiO or the silicates yet.
+- Mg2SiO4 condenses first and MgSiO3 has the lower vapour pressure below about 1600 K (1 bar, solar), so MgSiO3 can form next to Mg2SiO4 if both are included.
+- There is less S than Fe at solar abundances (0.4 S per Fe), so include H2S in `sp_v` when using FeS. Solid Fe does not react with H2S to make FeS, FeS only grows from Fe vapour.
+- FeO is much less stable than Fe in hydrogen-rich gas, and MgO less stable than Mg2SiO4, so they should not form next to them.
 - Example 4 of the `_mix` schemes and `sat_rel` is the L-T case with CaTiO3, MgSiO3, SiO and Ca added. `tracers.txt` has the key vapour of each species, so shared vapours are repeated. Do not sum these columns.
 
 ### Other schemes

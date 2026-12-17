@@ -964,8 +964,10 @@ module mini_cloud_2_mono_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Fe + H2S -> FeS[s] + H2
-        cld(j)%vap(1) = 'Fe'
-        cld(j)%mol_w_v(1) = 55.845_dp
+        cld(j)%n_v = 2
+        cld(j)%vap(1:2) = (/'Fe ', 'H2S'/)
+        cld(j)%nu(1:2) = (/1, 1/)
+        cld(j)%mol_w_v(1:2) = (/55.845_dp, 34.08_dp/)
 
       case('Mg2SiO4')
 
@@ -1022,7 +1024,7 @@ module mini_cloud_2_mono_mix_mod
         cld(j)%alp_c = 1.0_dp
         cld(j)%inuc = 0
 
-        ! Key reaction: SiO + H2O -> SiO2[s] + H2O
+        ! Key reaction: SiO + H2O -> SiO2[s] + H2
         cld(j)%vap(1) = 'SiO'
         cld(j)%mol_w_v(1) = 44.085_dp
 
@@ -1128,9 +1130,11 @@ module mini_cloud_2_mono_mix_mod
         cld(j)%alp_c = 1.0_dp
         cld(j)%inuc = 0
 
-        ! Key reaction: NH3 + HCl -> NH4C[s]
-        cld(j)%vap(1) = 'HCl'
-        cld(j)%mol_w_v(1) = 36.4609_dp
+        ! Key reaction: NH3 + HCl -> NH4Cl[s]
+        cld(j)%n_v = 2
+        cld(j)%vap(1:2) = (/'HCl', 'NH3'/)
+        cld(j)%nu(1:2) = (/1, 1/)
+        cld(j)%mol_w_v(1:2) = (/36.4609_dp, 17.031_dp/)
 
       case('H2O')
 
@@ -1206,8 +1210,10 @@ module mini_cloud_2_mono_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: NH3 + H2S -> NH4SH[s]
-        cld(j)%vap(1) = 'H2S'
-        cld(j)%mol_w_v(1) = 34.08_dp
+        cld(j)%n_v = 2
+        cld(j)%vap(1:2) = (/'H2S', 'NH3'/)
+        cld(j)%nu(1:2) = (/1, 1/)
+        cld(j)%mol_w_v(1:2) = (/34.08_dp, 17.031_dp/)
 
       case('H2S')
 
@@ -1355,26 +1361,42 @@ module mini_cloud_2_mono_mix_mod
       p_vap =  exp(-9.51431385e4_dp/T + 3.72019157e1_dp + 1.09809718e-3_dp*T &
         & -5.63629542e-7_dp*T**2 + 6.97886017e-11_dp*T**3)
     case('CaTiO3')
+      ! Ti over CaTiO3[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      ! Second factor is total Ti gas / TiO2 gas
+      p_vap = 10.0_dp**(25.47_dp - 64690.0_dp/T - log10(p/1e6_dp) - 2.0_dp*met) * bar &
+        & * (1.0_dp + 10.0_dp**(4.87_dp - 6392.0_dp/T - met))
       ! Wakeford et al. (2017) -  taken from VIRGA
-      p_vap = 10.0_dp**(-72160.0_dp/T + 30.24_dp - log10(p/1e6_dp) - 2.0_dp*met) * bar
+      !p_vap = 10.0_dp**(-72160.0_dp/T + 30.24_dp - log10(p/1e6_dp) - 2.0_dp*met) * bar
       ! Kozasa et al. (1987)
       !p_vap = exp(-79568.2_dp/T + 42.0204_dp) * atm
     case('TiO2')
-      ! GGChem 5 polynomial NIST fit
+      ! GGChem 5 polynomial NIST fit - TiO2 molecule over TiO2[s]
+      ! Second factor is total Ti gas / TiO2 gas - fit to FastChem 4 (Kitzmann et al. 2024),
+      ! Amarsi & Grevesse (2026) abundances
       p_vap = exp(-7.70443e4_dp/T +  4.03144e1_dp - 2.59140e-3_dp*T &
-        &  + 6.02422e-7_dp*T**2 - 6.86899e-11_dp*T**3)
+        &  + 6.02422e-7_dp*T**2 - 6.86899e-11_dp*T**3) &
+        & * (1.0_dp + 10.0_dp**(4.87_dp - 6392.0_dp/T - met))
     case('VO')
-      ! NIST 5 param fit
+      ! NIST 5 param fit - VO molecule over VO[s]
+      ! Second factor is total V gas / VO gas (VO2 and V) - fit to FastChem 4 (Kitzmann et al. 2024),
+      ! Amarsi & Grevesse (2026) abundances
       p_vap = exp(-6.74603e4_dp/T + 3.82717e1_dp - 2.78551e-3_dp*T &
-        & + 5.72078e-7_dp*T**2 - 7.41840e-11_dp*T**3)
+        & + 5.72078e-7_dp*T**2 - 7.41840e-11_dp*T**3) &
+        & * (1.0_dp + 10.0_dp**(-3.68_dp + 5396.0_dp/T + met) + 10.0_dp**(3.62_dp - 7354.0_dp/T - met))
     case('Al2O3')
+      ! Al over Al2O3[s] (Al atoms + AlOH) - fit to FastChem 4 (Kitzmann et al. 2024),
+      ! Amarsi & Grevesse (2026) abundances
+      p_vap = (10.0_dp**(15.16_dp - 40520.0_dp/T - 1.5_dp*met) &
+        & + 10.0_dp**(7.67_dp - 26432.0_dp/T + 0.5_dp*log10(p/1e6_dp) - 0.5_dp*met)) * bar
       ! Wakeford et al. (2017) - taken from CARMA
-      p_vap = 10.0_dp**(17.7_dp - 45892.6_dp/T - 1.66_dp*met) * bar
+      !p_vap = 10.0_dp**(17.7_dp - 45892.6_dp/T - 1.66_dp*met) * bar
       ! Kozasa et al. (1987)
       !p_vap = exp(-73503.0_dp/T + 22.005_dp) * atm
     case('Fe')
+      ! Fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(8.54_dp - 21855.0_dp/T - 5.15e-4_dp*T) * bar
       ! Visscher et al. (2010) - taken from CARMA
-      p_vap = 10.0_dp**(7.23_dp - 20995.0_dp/T) * bar
+      !p_vap = 10.0_dp**(7.23_dp - 20995.0_dp/T) * bar
       ! Elspeth note: Changed to Ackerman & Marley et al. (2001) expression
       ! if (T > 1800.0_dp) then
       !   p_vap = exp(9.86_dp - 37120.0_dp/T) * bar
@@ -1382,33 +1404,45 @@ module mini_cloud_2_mono_mix_mod
       !   p_vap = exp(15.71_dp - 47664.0_dp/T) * bar
       ! end if
     case('FeS')
-      ! GGChem 5 polynomial NIST fit
-      p_vap = exp(-5.69922e4_dp/T + 3.86753e1_dp - 4.68301e-3_dp*T &
-        & + 1.03559e-6_dp*T**2 - 8.42872e-11_dp*T**3)
+      ! Fe over FeS[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(14.48_dp - 25514.0_dp/T - 9.43e-4_dp*T - met) * bar
+      ! GGChem 5 polynomial NIST fit - FeS molecule over FeS[s]
+      !p_vap = exp(-5.69922e4_dp/T + 3.86753e1_dp - 4.68301e-3_dp*T &
+      !  & + 1.03559e-6_dp*T**2 - 8.42872e-11_dp*T**3)
     case('FeO')
-      ! GGChem 5 polynomial NIST fit
-      p_vap = exp(-6.30018e4_dp/T + 3.66364e1_dp - 2.42990e-3_dp*T &
-        & + 3.18636e-7_dp*T**2)
+      ! Fe over FeO[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(12.39_dp - 23027.0_dp/T - 6.05e-4_dp*T - met) * bar
+      ! GGChem 5 polynomial NIST fit - FeO molecule over FeO[s]
+      !p_vap = exp(-6.30018e4_dp/T + 3.66364e1_dp - 2.42990e-3_dp*T &
+      !  & + 3.18636e-7_dp*T**2)
     case('Mg2SiO4')
+      ! Mg over Mg2SiO4[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(20.75_dp - 41429.0_dp/T - 2.50e-4_dp*T - 0.5_dp*log10(p/1e6_dp) - 2.0_dp*met) * bar
       ! Visscher et al. (2010)/Visscher notes - taken from CARMA
-      p_vap = 10.0_dp**(14.88_dp - 32488.0_dp/T - 1.4_dp*met - 0.2_dp*log10(p/1e6_dp)) * bar
+      !p_vap = 10.0_dp**(14.88_dp - 32488.0_dp/T - 1.4_dp*met - 0.2_dp*log10(p/1e6_dp)) * bar
       ! Kozasa et al. (1989) - Seems to be too high
       !p_vap = p*10.0**(8.25_dp -  27250.0_dp/T - log10(p/1e6_dp) + 3.58_dp)
     case('MgSiO3','MgSiO3_amorph')
+      ! Mg over MgSiO3[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(32.67_dp - 57930.0_dp/T - 1.26e-3_dp*T - log10(p/1e6_dp) - 3.0_dp*met) * bar
       ! Visscher - taken from VIRGA
-      p_vap = 10.0_dp**(13.43_dp - 28665.0_dp/T - met) * bar
+      !p_vap = 10.0_dp**(13.43_dp - 28665.0_dp/T - met) * bar
       ! Ackerman & Marley (2001)
       !p_vap = exp(-58663.0_dp/T + 25.37_dp) * bar
     case('MgO')
+      ! Mg over MgO[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(11.28_dp - 25389.0_dp/T - met) * bar
       ! GGChem 5 polynomial NIST fit
       !p_vap = exp(-7.91838e4_dp/T + 3.57312e1_dp + 1.45021e-4_dp*T &
       !  &  - 8.47194e-8*T**2 + 4.49221e-12_dp*T**3)
       ! Corrected expression using NASA9 coefficents
-      p_vap = exp(-8.44591675e4_dp/T + 4.58952742e1_dp + 4.38797163e-3_dp*T - 9.84437451e-8_dp*T**2 - 7.30855823e-11_dp*T**3)
+      !p_vap = exp(-8.44591675e4_dp/T + 4.58952742e1_dp + 4.38797163e-3_dp*T - 9.84437451e-8_dp*T**2 - 7.30855823e-11_dp*T**3)
     case('SiO2','SiO2_amorph')
-      ! GGChem 5 polynomial NIST fit
-      p_vap = exp(-7.28086e4_dp/T + 3.65312e1_dp - 2.56109e-4_dp*T &
-        & - 5.24980e-7_dp*T**2 + 1.53343E-10_dp*T**3)
+      ! SiO over SiO2[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(13.19_dp - 27795.0_dp/T - met) * bar
+      ! GGChem 5 polynomial NIST fit - SiO2 molecule over SiO2[s]
+      !p_vap = exp(-7.28086e4_dp/T + 3.65312e1_dp - 2.56109e-4_dp*T &
+      !  & - 5.24980e-7_dp*T**2 + 1.53343E-10_dp*T**3)
     case('SiO')
       ! Gail et al. (2013)
       p_vap = exp(-49520.0_dp/T + 32.52_dp)
@@ -1417,15 +1451,23 @@ module mini_cloud_2_mono_mix_mod
       p_vap = exp(-4.78455e+4_dp/T + 3.22423e1_dp - 5.28710e-4_dp*T &
         &  - 6.17347e-8_dp*T**2 + 2.88469e-12_dp*T**3)
      case('MnS')
+      ! Mn over MnS[s], without MnH - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(11.82_dp - 23625.0_dp/T - met) * bar
       ! Morley et al. (2012)
-      p_vap = 10.0_dp**(11.532_dp - 23810.0_dp/T - met) * bar
+      !p_vap = 10.0_dp**(11.532_dp - 23810.0_dp/T - met) * bar
+    case('MgS')
+      ! Mg over MgS[s] - fit to FastChem 4 (Kitzmann et al. 2024), Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(12.44_dp - 23741.0_dp/T - met) * bar
     case('Na2S')
       ! Morley et al. (2012)
       p_vap =  10.0_dp**(8.550_dp - 13889.0_dp/T - 0.5_dp*met) * bar
     case('ZnS')
-      ! Elspeth 5 polynomial Barin data fit
-      p_vap = exp(-4.75507888e4_dp/T + 3.66993865e1_dp - 2.49490016e-3_dp*T &
-        &  + 7.29116854e-7_dp*T**2 - 1.12734453e-10_dp*T**3)
+      ! Zn over ZnS[s] - Barin (1995) solid data (GGChem fit) with FastChem 4 gas (Kitzmann et al. 2024),
+      ! Amarsi & Grevesse (2026) abundances
+      p_vap = 10.0_dp**(12.90_dp - 15803.0_dp/T - met) * bar
+      ! Elspeth 5 polynomial Barin data fit - ZnS molecule over ZnS[s]
+      !p_vap = exp(-4.75507888e4_dp/T + 3.66993865e1_dp - 2.49490016e-3_dp*T &
+      !  &  + 7.29116854e-7_dp*T**2 - 1.12734453e-10_dp*T**3)
       ! Morley et al. (2012)
       !p_vap = 10.0_dp**(12.812_dp - 15873.0_dp/T - met) * bar
     case('KCl')
@@ -1453,8 +1495,12 @@ module mini_cloud_2_mono_mix_mod
         p_vap = exp(9.6_dp - 7510.0_dp/T) * bar
       end if
     case('NH4Cl')
-      ! Unknown - I think I fit this?
-      p_vap = 10.0_dp**(7.0220_dp - 4302.0_dp/T) * bar
+      ! HCl over NH4Cl[s] - JANAF equilibrium constant (FastChem 4, Kitzmann et al. 2024), all N as NH3
+      ! at Amarsi & Grevesse (2026) abundances
+      ! Limited to 1e5 bar, where the salt is fully dissociated
+      p_vap = min(10.0_dp**(18.65_dp - 9173.0_dp/T - log10(p/1e6_dp) - met), 1.0e5_dp) * bar
+      ! Unknown, total pressure over NH4Cl[s]
+      !p_vap = 10.0_dp**(7.0220_dp - 4302.0_dp/T) * bar
     case('H2O')
       TC = T - 273.15_dp
       ! Huang (2018) - A Simple Accurate Formula for Calculating Saturation Vapor Pressure of Water and Ice
@@ -1509,8 +1555,12 @@ module mini_cloud_2_mono_mix_mod
       ! p_vap = A * T**C * exp(B/T) * bar
 
     case('NH4SH')
-      !--- E.Lee's fit to Walker & Lumsden (1897) ---
-      p_vap = 10.0_dp**(7.8974_dp - 2409.4_dp/T) * bar
+      ! H2S over NH4SH[s] - Lewis (1969) equilibrium constant, all N as NH3
+      ! at Amarsi & Grevesse (2026) abundances
+      ! Limited to 1e5 bar, where the salt is fully dissociated
+      p_vap = min(10.0_dp**(18.75_dp - 4705.0_dp/T - log10(p/1e6_dp) - met), 1.0e5_dp) * bar
+      !--- E.Lee's fit to Walker & Lumsden (1897), total pressure over NH4SH[s] ---
+      !p_vap = 10.0_dp**(7.8974_dp - 2409.4_dp/T) * bar
     case('H2S')
       ! Frey & Schmitt (2009)
       p_vap = exp(12.98_dp - 2.707e3_dp/T) * bar
@@ -1663,7 +1713,17 @@ module mini_cloud_2_mono_mix_mod
     character(len=20), intent(in) :: sp
     real(dp), intent(in) :: T, mol_w
 
-    real(dp) :: L_heat
+    real(dp) :: L_heat, f_Ti, f_Al, f_V, f_VO2
+
+    ! Total Ti gas / TiO2 gas - 1
+    f_Ti = 10.0_dp**(4.87_dp - 6392.0_dp/T - met)
+
+    ! AlOH / Al atoms at saturation
+    f_Al = 10.0_dp**(-7.49_dp + 14088.0_dp/T + 0.5_dp*log10(p/1e6_dp) + met)
+
+    ! V / VO and VO2 / VO gas
+    f_V = 10.0_dp**(3.62_dp - 7354.0_dp/T - met)
+    f_VO2 = 10.0_dp**(-3.68_dp + 5396.0_dp/T + met)
 
     ! Return latent heat in erg g-1.
     ! Use Clausius-Clapeyron on the active vapour pressure expression:
@@ -1680,49 +1740,45 @@ module mini_cloud_2_mono_mix_mod
       L_heat = R_gas/mol_w * (9.51431385e4_dp + 1.09809718e-3_dp*T**2 &
         & - 2.0_dp*5.63629542e-7_dp*T**3 + 3.0_dp*6.97886017e-11_dp*T**4)
     case('CaTiO3')
-      ! Wakeford/VIRGA base-10 CaTiO3 fit with pressure and metallicity terms.
-      L_heat = R_gas/mol_w * 72160.0_dp * log(10.0_dp)
+      ! FastChem base-10 Ti over CaTiO3 fit with pressure and metallicity terms.
+      L_heat = R_gas/mol_w * (64690.0_dp + 6392.0_dp*f_Ti/(1.0_dp + f_Ti)) * log(10.0_dp)
     case('Al2O3')
-      ! Wakeford/CARMA base-10 Al2O3 fit with metallicity term.
-      L_heat = R_gas/mol_w * 45892.6_dp * log(10.0_dp)
+      ! FastChem base-10 Al over Al2O3 fit with pressure and metallicity terms.
+      L_heat = R_gas/mol_w * (40520.0_dp + 26432.0_dp*f_Al)/(1.0_dp + f_Al) * log(10.0_dp)
     case('TiO2')
-      ! GGChem/NIST polynomial TiO2 fit in ln(p_vap).
+      ! GGChem/NIST polynomial TiO2 fit in ln(p_vap), with the FastChem Ti gas / TiO2 gas ratio.
       L_heat = R_gas/mol_w * (7.70443e4_dp - 2.59140e-3_dp*T**2 &
-        & + 2.0_dp*6.02422e-7_dp*T**3 - 3.0_dp*6.86899e-11_dp*T**4)
+        & + 2.0_dp*6.02422e-7_dp*T**3 - 3.0_dp*6.86899e-11_dp*T**4 &
+        & + 6392.0_dp*f_Ti/(1.0_dp + f_Ti) * log(10.0_dp))
     case('VO')
-      ! NIST polynomial VO fit in ln(p_vap).
+      ! NIST polynomial VO fit in ln(p_vap), with the FastChem V gas / VO gas ratio.
       L_heat = R_gas/mol_w * (6.74603e4_dp - 2.78551e-3_dp*T**2 &
-        & + 2.0_dp*5.72078e-7_dp*T**3 - 3.0_dp*7.41840e-11_dp*T**4)
+        & + 2.0_dp*5.72078e-7_dp*T**3 - 3.0_dp*7.41840e-11_dp*T**4 &
+        & + (7354.0_dp*f_V - 5396.0_dp*f_VO2)/(1.0_dp + f_V + f_VO2) * log(10.0_dp))
     case('Fe')
-      ! Visscher/CARMA base-10 inverse-temperature Fe fit.
-      L_heat = R_gas/mol_w * 20995.0_dp * log(10.0_dp)
+      ! FastChem base-10 Fe fit.
+      L_heat = R_gas/mol_w * (21855.0_dp - 5.15e-4_dp*T**2) * log(10.0_dp)
     case('FeS')
-      ! GGChem/NIST polynomial FeS fit in ln(p_vap).
-      L_heat = R_gas/mol_w * (5.69922e4_dp - 4.68301e-3_dp*T**2 &
-        & + 2.0_dp*1.03559e-6_dp*T**3 - 3.0_dp*8.42872e-11_dp*T**4)
+      ! FastChem base-10 Fe over FeS fit with metallicity term.
+      L_heat = R_gas/mol_w * (25514.0_dp - 9.43e-4_dp*T**2) * log(10.0_dp)
     case('FeO')
-      ! GGChem/NIST polynomial FeO fit in ln(p_vap).
-      L_heat = R_gas/mol_w * (6.30018e4_dp - 2.42990e-3_dp*T**2 &
-        & + 2.0_dp*3.18636e-7_dp*T**3)
+      ! FastChem base-10 Fe over FeO fit with metallicity term.
+      L_heat = R_gas/mol_w * (23027.0_dp - 6.05e-4_dp*T**2) * log(10.0_dp)
     case('MgS')
-      ! No active MgS vapour pressure expression is defined in p_vap_sp.
-      print*, 'Latent heat: no active vapour pressure expression for ', trim(sp)
-      print*, 'STOP'
-      stop
+      ! FastChem base-10 Mg over MgS fit with metallicity term.
+      L_heat = R_gas/mol_w * 23741.0_dp * log(10.0_dp)
     case('Mg2SiO4')
-      ! Visscher/CARMA base-10 Mg2SiO4 fit with pressure and metallicity terms.
-      L_heat = R_gas/mol_w * 32488.0_dp * log(10.0_dp)
+      ! FastChem base-10 Mg over Mg2SiO4 fit with pressure and metallicity terms.
+      L_heat = R_gas/mol_w * (41429.0_dp - 2.50e-4_dp*T**2) * log(10.0_dp)
     case('MgSiO3','MgSiO3_amorph')
-      ! Visscher/VIRGA base-10 MgSiO3 fit with metallicity term.
-      L_heat = R_gas/mol_w * 28665.0_dp * log(10.0_dp)
+      ! FastChem base-10 Mg over MgSiO3 fit with pressure and metallicity terms.
+      L_heat = R_gas/mol_w * (57930.0_dp - 1.26e-3_dp*T**2) * log(10.0_dp)
     case('MgO')
-      ! Corrected NASA9/GGChem polynomial MgO fit in ln(p_vap).
-      L_heat = R_gas/mol_w * (8.44591675e4_dp + 4.38797163e-3_dp*T**2 &
-        & - 2.0_dp*9.84437451e-8_dp*T**3 - 3.0_dp*7.30855823e-11_dp*T**4)
+      ! FastChem base-10 Mg over MgO fit with metallicity term.
+      L_heat = R_gas/mol_w * 25389.0_dp * log(10.0_dp)
     case('SiO2','SiO2_amorph')
-      ! GGChem/NIST polynomial SiO2 fit in ln(p_vap).
-      L_heat = R_gas/mol_w * (7.28086e4_dp - 2.56109e-4_dp*T**2 &
-        & - 2.0_dp*5.24980e-7_dp*T**3 + 3.0_dp*1.53343e-10_dp*T**4)
+      ! FastChem base-10 SiO over SiO2 fit with metallicity term.
+      L_heat = R_gas/mol_w * 27795.0_dp * log(10.0_dp)
     case('SiO')
       ! Gail et al. inverse-temperature SiO fit.
       L_heat = R_gas/mol_w * 49520.0_dp
@@ -1731,15 +1787,14 @@ module mini_cloud_2_mono_mix_mod
       L_heat = R_gas/mol_w * (4.78455e4_dp - 5.28710e-4_dp*T**2 &
         & - 2.0_dp*6.17347e-8_dp*T**3 + 3.0_dp*2.88469e-12_dp*T**4)
     case('MnS')
-      ! Morley base-10 inverse-temperature MnS fit with metallicity term.
-      L_heat = R_gas/mol_w * 23810.0_dp * log(10.0_dp)
+      ! FastChem base-10 Mn over MnS fit with metallicity term.
+      L_heat = R_gas/mol_w * 23625.0_dp * log(10.0_dp)
     case('Na2S')
       ! Morley base-10 inverse-temperature Na2S fit with metallicity term.
       L_heat = R_gas/mol_w * 13889.0_dp * log(10.0_dp)
     case('ZnS')
-      ! Barin/GGChem polynomial ZnS fit in ln(p_vap).
-      L_heat = R_gas/mol_w * (4.75507888e4_dp - 2.49490016e-3_dp*T**2 &
-        & + 2.0_dp*7.29116854e-7_dp*T**3 - 3.0_dp*1.12734453e-10_dp*T**4)
+      ! Barin/FastChem base-10 Zn over ZnS fit with metallicity term.
+      L_heat = R_gas/mol_w * 15803.0_dp * log(10.0_dp)
     case('KCl')
       ! GGChem/NIST polynomial KCl fit in ln(p_vap).
       L_heat = R_gas/mol_w * (2.69250e4_dp - 2.04903e-3_dp*T**2 &
@@ -1749,8 +1804,8 @@ module mini_cloud_2_mono_mix_mod
       L_heat = R_gas/mol_w * (2.79146e4_dp - 3.11287e-3_dp*T**2 &
         & + 2.0_dp*5.30965e-7_dp*T**3 - 3.0_dp*2.59584e-12_dp*T**4)
     case('NH4Cl')
-      ! Base-10 inverse-temperature NH4Cl fit.
-      L_heat = R_gas/mol_w * 4302.0_dp * log(10.0_dp)
+      ! JANAF/FastChem base-10 HCl over NH4Cl fit with pressure and metallicity terms.
+      L_heat = R_gas/mol_w * 9173.0_dp * log(10.0_dp)
     case('H2O')
       ! Murphy & Koop latent heat: Eq. (5) for ice and Eq. (9) for liquid water.
       if (T <= 273.16_dp) then
@@ -1769,8 +1824,8 @@ module mini_cloud_2_mono_mix_mod
       L_heat = R_gas/mol_w * (1.110e3_dp + 2.0_dp*4.341e3_dp/T &
         & - 3.0_dp*1.035e5_dp/T**2 + 4.0_dp*7.910e5_dp/T**3)
     case('NH4SH')
-      ! Walker & Lumsden base-10 inverse-temperature NH4SH fit.
-      L_heat = R_gas/mol_w * 2409.4_dp * log(10.0_dp)
+      ! Lewis (1969) base-10 H2S over NH4SH with pressure and metallicity terms.
+      L_heat = R_gas/mol_w * 4705.0_dp * log(10.0_dp)
     case('H2S')
       ! Fray & Schmitt inverse-temperature H2S fit.
       L_heat = R_gas/mol_w * 2.707e3_dp
