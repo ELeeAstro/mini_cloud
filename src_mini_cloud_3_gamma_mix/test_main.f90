@@ -2,7 +2,7 @@ program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
   use mini_cloud_3_gamma_mix_mod, only : mini_cloud_3_gamma_mix, reproject_q2, q2_floor
   use mini_cloud_vf_num_mod, only : mini_cloud_vf
-  use mini_cloud_opac_mie_mod, only : opac_mie
+  use mini_cloud_opac_mie_mod, only : opac_mie, dist_gamma
   use vert_adv_exp_mod, only : vert_adv_exp
   use vert_adv_csl_mass_mod, only : vert_adv_csl_mass
   use vert_diff_imp_mod, only : vert_diff_imp
@@ -43,6 +43,13 @@ program test_mini_cloud_3
   integer :: j, nsp
   real(dp) :: T_eff, k_ir, tau
   real(dp), dimension(3) :: vf_tmp
+
+  !! Size distribution for the opacity, single = use the effective radius only
+  integer, parameter :: opac_dist = dist_gamma
+  logical, parameter :: opac_single = .False.
+
+  !! Gas mass per H atom at Solar [amu] (Amarsi & Grevesse 2026)
+  real(dp), parameter :: W_H = 1.371_dp
 
   logical :: end
 
@@ -88,7 +95,7 @@ program test_mini_cloud_3
       p_top = log10(p_top)
       p_bot = log10(p_bot)
       do i = 1, nlev
-        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top) 
+        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top)
       end do
       do i = 1, nlay
       pl(i) = (pe(i+1) - pe(i)) / log(pe(i+1)/pe(i))
@@ -104,7 +111,7 @@ program test_mini_cloud_3
       nlines = 0
       do
         read(u,*,iostat=io)
-        if (io /= 0) then 
+        if (io /= 0) then
             exit
         end if
         nlines = nlines + 1
@@ -160,7 +167,7 @@ program test_mini_cloud_3
       grav = (10.0_dp**(4.25_dp))/100.0_dp
 
       !! Number density [cm-3] of layer
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))  
+      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
 
       !! Mass density of layer
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:)) ! Mass density [g cm-3]
@@ -183,15 +190,15 @@ program test_mini_cloud_3
       allocate(q_v(nlay,nsp), q_0(nlay), q_1(nlay,nsp), q_2(nlay), q0(2*nsp+2), q(nlay,2*nsp+2))
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
-      q_v(:,:) = 1e-30_dp
-      q_0(:) = 1e-30_dp
-      q_1(:,:) = 1e-30_dp
-      q_2(:) = 1e-30_dp
+      q_v(:,:) = 1e-37_dp
+      q_0(:) = 1e-37_dp
+      q_1(:,:) = 1e-37_dp
+      q_2(:) = 1e-37_dp
 
-      q0(:) = 1e-30_dp
+      q0(:) = 1e-37_dp
       q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
-      q0(1) = 1.17e-7_dp * mol_w_v(1)/mu(nlay)
-      q0(2) = 3.63e-8_dp * mol_w_v(2)/mu(nlay)
+      q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
+      q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
 
       time = 0.0_dp
       n = 0
@@ -284,15 +291,14 @@ program test_mini_cloud_3
                             vf(:,:), nsp+2, q(:,nsp+1:))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-30_dp)
-        q_0(:) = max(q(:,nsp+1), 1e-30_dp)
-        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-30_dp)
+        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
+        q_0(:) = max(q(:,nsp+1), 1e-37_dp)
+        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-37_dp)
         q_2(:) = max(q(:,2*nsp+2), q2_floor)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
         end do
-
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
@@ -332,7 +338,6 @@ program test_mini_cloud_3
           exit
         end if
 
-
       end do
 
       print*, del(:)
@@ -346,7 +351,8 @@ program test_mini_cloud_3
       !! Find the opacity of the final state
       !$omp parallel do default(shared), private(i), schedule(dynamic)
       do i = 1, nlay
-        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:), &
+          & opac_dist, q_2(i), opac_single)
       end do
       !$omp end parallel do
 
@@ -354,7 +360,7 @@ program test_mini_cloud_3
 
     case(3)
 
-      !! L-T transition dwarf case (TiO2, Al2O3, Fe + Mg2SiO4/MgSiO3) 
+      !! L-T transition dwarf case (TiO2, Al2O3, Fe + Mg2SiO4/MgSiO3)
 
       nsp = 4
 
@@ -378,7 +384,7 @@ program test_mini_cloud_3
       p_top = log10(p_top)
       p_bot = log10(p_bot)
       do i = 1, nlev
-        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top) 
+        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top)
       end do
       do i = 1, nlay
       pl(i) = (pe(i+1) - pe(i)) / log(pe(i+1)/pe(i))
@@ -402,10 +408,10 @@ program test_mini_cloud_3
         tau = (k_ir * (pl(i) * 10.0_dp))/(grav*100.0_dp)
         Tl(i) = 3.0_dp/4.0_dp * T_eff**4 * (2.0_dp/3.0_dp + tau)
         Tl(i) = Tl(i)**(1.0_dp/4.0_dp)
-      end do 
+      end do
 
       !! Number density [cm-3] of layer
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))  
+      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
 
       !! Mass density of layer
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:)) ! Mass density [g cm-3]
@@ -445,21 +451,21 @@ program test_mini_cloud_3
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
       !! Set everything to zero first
-      q_0(:) = 1e-30_dp
-      q_2(:) = 1e-30_dp
+      q_0(:) = 1e-37_dp
+      q_2(:) = 1e-37_dp
       do j = 1, nsp
-        q_v(:,j) = 1e-30_dp
-        q_1(:,j) = 1e-30_dp
+        q_v(:,j) = 1e-37_dp
+        q_1(:,j) = 1e-37_dp
       end do
 
-      !! Lower mass mixing ratio boundary conditions for vapour + cloud (VMR taken from Asplund et al. 2001)
+      !! Lower mass mixing ratio boundary conditions for vapour + cloud (abundance per H atom from Amarsi & Grevesse 2026)
       !! Assume cloud = zero boundary condition (all evaporated)
-      q0(:) = 1e-30_dp
+      q0(:) = 1e-37_dp
       q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
-      q0(1) = 9.33e-8_dp * mol_w_v(1)/mu(nlay)
-      q0(2) = 2.69e-6_dp * mol_w_v(2)/mu(nlay)
-      q0(3) = 2.88e-5_dp * mol_w_v(3)/mu(nlay)
-      q0(4) = 3.55e-5_dp * mol_w_v(4)/mu(nlay)
+      q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
+      q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
+      q0(3) = 2.88e-5_dp * mol_w_v(3)/W_H
+      q0(4) = 3.63e-5_dp * mol_w_v(4)/W_H
 
       time = 0.0_dp
       n = 0
@@ -543,7 +549,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:) 
+        q(:,nsp+1) = q_0(:)
         q(:,nsp+2:2*nsp+1) = q_1(:,:)
         q(:,2*nsp+2) = q_2(:)
 
@@ -555,16 +561,14 @@ program test_mini_cloud_3
                             vf(:,:), nsp+2, q(:,nsp+1:))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp),1e-30_dp)
-        q_0(:) = max(q(:,nsp+1),1e-30_dp)
-        q_1(:,:) = max(q(:,nsp+2:2*nsp+1),1e-30_dp)
+        q_v(:,:) = max(q(:,1:nsp),1e-37_dp)
+        q_0(:) = max(q(:,nsp+1),1e-37_dp)
+        q_1(:,:) = max(q(:,nsp+2:2*nsp+1),1e-37_dp)
         q_2(:) = max(q(:,2*nsp+2), q2_floor)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
         end do
-
-
 
         do i = 1, nlay
           !! Total condensed mass
@@ -622,13 +626,14 @@ program test_mini_cloud_3
       !! Find the opacity of the final state
       !$omp parallel do default(shared), private(i), schedule(dynamic)
       do i = 1, nlay
-        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:), &
+          & opac_dist, q_2(i), opac_single)
       end do
       !$omp end parallel do
 
       call output(n, time, nlay)
 
-    case default 
+    case default
       print*, 'Invalid test case example: ', example
       stop
     end select
@@ -655,7 +660,7 @@ contains
       open(newunit=u3,file='results_3_gamma_mix/opac_a.txt',action='readwrite')
       write(u3,*) wl(:)
       open(newunit=u4,file='results_3_gamma_mix/opac_g.txt',action='readwrite')
-      write(u4,*) wl(:)            
+      write(u4,*) wl(:)
       first_call = .False.
     end if
 

@@ -2,7 +2,7 @@ program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
   use mini_cloud_3_lognormal_mix_mod, only : mini_cloud_3_lognormal_mix, reproject_q2, q2_floor
   use mini_cloud_vf_num_mod, only : mini_cloud_vf
-  use mini_cloud_opac_mie_mod, only : opac_mie
+  use mini_cloud_opac_mie_mod, only : opac_mie, dist_lognormal
   use vert_adv_exp_mod, only : vert_adv_exp
   use vert_adv_csl_mass_mod, only : vert_adv_csl_mass
   use vert_diff_imp_mod, only : vert_diff_imp
@@ -44,6 +44,13 @@ program test_mini_cloud_3
   integer :: nsp
   real(dp) :: T_eff, k_ir, tau
   real(dp), dimension(3) :: vf_tmp
+
+  !! Size distribution for the opacity, single = use the effective radius only
+  integer, parameter :: opac_dist = dist_lognormal
+  logical, parameter :: opac_single = .False.
+
+  !! Gas mass per H atom at Solar [amu] (Amarsi & Grevesse 2026)
+  real(dp), parameter :: W_H = 1.371_dp
 
   logical :: end
 
@@ -152,16 +159,16 @@ program test_mini_cloud_3
 
       allocate(q_v(nlay,nsp), q_0(nlay), q_1(nlay,nsp), q_2(nlay), q0(2*nsp+2), q(nlay,2*nsp+2))
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
-      
-      q_v(:,:) = 1e-30_dp
-      q_0(:) = 1e-30_dp
-      q_1(:,:) = 1e-30_dp
-      q_2(:) = 1e-30_dp
 
-      q0(:) = 1e-30_dp
+      q_v(:,:) = 1e-37_dp
+      q_0(:) = 1e-37_dp
+      q_1(:,:) = 1e-37_dp
+      q_2(:) = 1e-37_dp
+
+      q0(:) = 1e-37_dp
       q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
-      q0(1) = 1.17e-7_dp * mol_w_v(1)/mu(nlay)
-      q0(2) = 3.63e-8_dp * mol_w_v(2)/mu(nlay)
+      q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
+      q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
 
       time = 0.0_dp
       n = 0
@@ -248,15 +255,14 @@ program test_mini_cloud_3
                             vf(:,:), nsp+2, q(:,nsp+1:))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-30_dp)
-        q_0(:) = max(q(:,nsp+1), 1e-30_dp)
-        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-30_dp)
+        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
+        q_0(:) = max(q(:,nsp+1), 1e-37_dp)
+        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-37_dp)
         q_2(:) = max(q(:,2*nsp+2), q2_floor)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
         end do
-
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
@@ -295,7 +301,8 @@ program test_mini_cloud_3
       !! Find the opacity of the final state
       !$omp parallel do default(shared), private(i), schedule(dynamic)
       do i = 1, nlay
-        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:), &
+          & opac_dist, q_2(i), opac_single)
       end do
       !$omp end parallel do
 
@@ -371,17 +378,17 @@ program test_mini_cloud_3
       allocate(q_v(nlay,nsp), q_0(nlay), q_1(nlay,nsp), q_2(nlay), q0(2*nsp+2), q(nlay,2*nsp+2))
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
-      q_v(:,:) = 1e-30_dp
-      q_0(:) = 1e-30_dp
-      q_1(:,:) = 1e-30_dp
-      q_2(:) = 1e-30_dp
+      q_v(:,:) = 1e-37_dp
+      q_0(:) = 1e-37_dp
+      q_1(:,:) = 1e-37_dp
+      q_2(:) = 1e-37_dp
 
-      q0(:) = 1e-30_dp
+      q0(:) = 1e-37_dp
       q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
-      q0(1) = 9.33e-8_dp * mol_w_v(1)/mu(nlay)
-      q0(2) = 2.69e-6_dp * mol_w_v(2)/mu(nlay)
-      q0(3) = 2.88e-5_dp * mol_w_v(3)/mu(nlay)
-      q0(4) = 3.55e-5_dp * mol_w_v(4)/mu(nlay)
+      q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
+      q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
+      q0(3) = 2.88e-5_dp * mol_w_v(3)/W_H
+      q0(4) = 3.63e-5_dp * mol_w_v(4)/W_H
 
       time = 0.0_dp
       n = 0
@@ -468,15 +475,14 @@ program test_mini_cloud_3
                             vf(:,:), nsp+2, q(:,nsp+1:))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-30_dp)
-        q_0(:) = max(q(:,nsp+1), 1e-30_dp)
-        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-30_dp)
+        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
+        q_0(:) = max(q(:,nsp+1), 1e-37_dp)
+        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-37_dp)
         q_2(:) = max(q(:,2*nsp+2), q2_floor)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
         end do
-
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
@@ -515,7 +521,8 @@ program test_mini_cloud_3
       !! Find the opacity of the final state
       !$omp parallel do default(shared), private(i), schedule(dynamic)
       do i = 1, nlay
-        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+        call opac_mie(nsp, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i,:), rho_d(:), n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:), &
+          & opac_dist, q_2(i), opac_single)
       end do
       !$omp end parallel do
 

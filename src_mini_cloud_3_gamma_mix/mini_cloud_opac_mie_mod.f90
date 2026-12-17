@@ -20,7 +20,7 @@ module mini_cloud_opac_mie_mod
 
     real(dp), allocatable, dimension(:) :: n, k
 
-  end type nk_table  
+  end type nk_table
 
   character(len=*), parameter :: p_2_nk = 'nk_tables/'
 
@@ -33,13 +33,26 @@ module mini_cloud_opac_mie_mod
   !! Maximum size parameter for LX-MIE
   real(dp), parameter :: x_mie_max = 1000.0_dp
 
+  !! Size distribution options
+  integer, parameter, public :: dist_mono = 1, dist_exp = 2, dist_gamma = 3, dist_lognormal = 4
+
+  !! Number of sizes and log weight cut-off for the size distributions
+  integer, parameter :: n_size = 61
+  real(dp), parameter :: c_cut = 12.5_dp
+
+  !! Limits of the gamma and lognormal widths
+  real(dp), parameter :: nu_min = 0.01_dp, nu_max = 100.0_dp
+  real(dp), parameter :: lnsig2_min = log(1.01_dp)**2, lnsig2_max = log(27.0_dp)**2
+
   public :: opac_mie
   private :: locate, linear_log_interp, m2e, e2m, &
-    & read_nk_tables, read_and_interp_nk_table
+    & read_nk_tables, read_and_interp_nk_table, &
+    & size_dist, size_grid, mie_size
 
 contains
 
-  subroutine opac_mie(n_dust, sp, T_in, mu_in, P_in, q_0, q_1, rho_d, n_wl, wl, k_ext, alb, gg)
+  subroutine opac_mie(n_dust, sp, T_in, mu_in, P_in, q_0, q_1, rho_d, n_wl, wl, k_ext, alb, gg, &
+    & idist_in, q_2, single_in)
     implicit none
 
     integer, intent(in) :: n_dust, n_wl
@@ -51,9 +64,17 @@ contains
 
     real(dp), dimension(n_wl), intent(out) :: k_ext, alb, gg
 
-    integer :: l, n
+    !! Size distribution (monodisperse if not present), single_in = use the effective radius only
+    integer, intent(in), optional :: idist_in
+    real(dp), intent(in), optional :: q_2
+    logical, intent(in), optional :: single_in
+
+    integer :: l, n, i, idist, n_r
+    logical :: single
+    real(dp) :: NZ_M2, k_i, sum_ext, sum_sca, sum_g
+    real(dp), dimension(n_size) :: r_i, w_i
     real(dp) :: rho, nd_atm, r_c, m_c, N_c, rho_c_t, rho_d_m, m_seed, V_tot
-    real(dp) :: x, xsec, q_ext, q_sca, q_abs, g
+    real(dp) :: x, q_ext, q_sca, g
     real(dp), dimension(n_dust) :: V_mix, rho_c
     complex(dp) :: e_eff, e_eff0
     complex(dp) :: N_eff
@@ -103,13 +124,34 @@ contains
     !! Mass weighted mean particle size
     r_c = max(((3.0_dp*m_c)/(4.0_dp*pi*rho_d_m))**(1.0_dp/3.0_dp), r_seed)
 
-    !! Cross section
-    xsec = pi * r_c**2
+    !! Sizes for the chosen distribution
+    idist = dist_mono
+    if (present(idist_in)) idist = idist_in
+    single = .False.
+    if (present(single_in)) single = single_in
+
+    if (idist == dist_mono) then
+      n_r = 1
+      r_i(1) = r_c
+      w_i(1) = 1.0_dp
+    else
+      NZ_M2 = 1.0_dp
+      if (idist == dist_gamma .or. idist == dist_lognormal) then
+        if (.not. present(q_2)) error stop 'opac_mie: q_2 is needed for this size distribution'
+        NZ_M2 = (q_2*rho/N_c)/m_c**2
+      end if
+      n_r = n_size
+      call size_dist(idist, m_c, m_seed, NZ_M2, rho_d_m, r_i, w_i)
+
+      !! Effective radius, <r^3>/<r^2>
+      if (single .eqv. .True.) then
+        n_r = 1
+        r_i(1) = 1.0_dp/sum(w_i(:)/r_i(:))
+        w_i(1) = 1.0_dp
+      end if
+    end if
 
     do l = 1, n_wl
-
-      !! Size parameter 
-      x = (2.0_dp * pi * r_c) / (wl(l) * 1e-4_dp)
 
       !! Refractive index - use effective medium theory (EMT) for mixtures
       !! Use Landau-Lifshitz-Looyenga (LLL) method
@@ -122,20 +164,24 @@ contains
       e_eff = e_eff0**3
       N_eff = e2m(e_eff)
 
-      if (x < 0.01_dp) then
-        !! Use Rayleigh approximation
-        call rayleigh(x, N_eff, q_abs, q_sca, q_ext, g)
-      else
-        !! Call LX-MIE with negative k value
-        !! Size parameter is limited to x_mie_max
-        N_eff = cmplx(real(N_eff,dp),-aimag(N_eff),dp)
-        call lxmie(N_eff, min(x, x_mie_max), q_ext, q_sca, q_abs, g)
-      end if
+      !! Integrate over the particle sizes
+      sum_ext = 0.0_dp
+      sum_sca = 0.0_dp
+      sum_g = 0.0_dp
+      do i = 1, n_r
+        x = (2.0_dp * pi * r_i(i)) / (wl(l) * 1e-4_dp)
+        call mie_size(x, N_eff, q_ext, q_sca, g)
 
-      !! Calculate the opacity, abledo and mean cosine angle (asymmetry factor)
-      k_ext(l) = (q_ext * xsec * N_c)/rho
-      alb(l) = min(q_sca/q_ext, 0.99_dp)
-      gg(l) = max(g, 0.0_dp)
+        k_i = w_i(i) * 3.0_dp/(4.0_dp*rho_d_m*r_i(i))
+        sum_ext = sum_ext + k_i*q_ext
+        sum_sca = sum_sca + k_i*q_sca
+        sum_g = sum_g + k_i*q_sca*g
+      end do
+
+      !! Calculate the opacity, albedo and mean cosine angle (asymmetry factor)
+      k_ext(l) = (sum_ext * m_c * N_c)/rho
+      alb(l) = min(sum_sca/sum_ext, 0.99_dp)
+      gg(l) = max(sum_g/max(sum_sca, 1.0e-300_dp), 0.0_dp)
 
       if (.not. ieee_is_finite(k_ext(l))) k_ext(l) = 0.0_dp
       if (.not. ieee_is_finite(alb(l))) alb(l) = 0.0_dp
@@ -144,6 +190,101 @@ contains
     end do
 
   end subroutine opac_mie
+
+  !! Sizes and mass weights of the size distribution
+  subroutine size_dist(idist, m_c, m_seed, NZ_M2, rho_d, r, w)
+    implicit none
+
+    integer, intent(in) :: idist
+    real(dp), intent(in) :: m_c, m_seed, NZ_M2, rho_d
+    real(dp), dimension(n_size), intent(out) :: r, w
+
+    integer :: i
+    real(dp) :: nu, lam, a, lnsig, lnsig2, lnm_med, y_lo, y_hi
+    real(dp), dimension(n_size) :: y
+
+    !! Range covers the cross section and Rayleigh scattering weights
+    select case(idist)
+    case(dist_exp, dist_gamma)
+
+      nu = 1.0_dp
+      if (idist == dist_gamma) nu = min(max(1.0_dp/max(NZ_M2 - 1.0_dp, 1.0e-10_dp), nu_min), nu_max)
+      lam = m_c/nu
+
+      a = nu + 2.0_dp/3.0_dp
+      y_lo = log(a) - (sqrt(2.0_dp*c_cut/a) + c_cut/a)
+      if (idist == dist_gamma) y_lo = max(y_lo, log(m_seed/lam))
+      a = nu + 2.0_dp
+      y_hi = log(a + c_cut + sqrt(2.0_dp*c_cut*a))
+
+      call size_grid(y_lo, y_hi, y)
+      w(:) = (nu + 1.0_dp)*y(:) - exp(y(:))
+      y(:) = y(:) + log(lam)
+
+    case(dist_lognormal)
+
+      lnsig2 = min(max(log(max(NZ_M2, 1.0_dp)), lnsig2_min), lnsig2_max)
+      lnsig = sqrt(lnsig2)
+      lnm_med = log(m_c) - 0.5_dp*lnsig2
+
+      y_lo = lnm_med + 2.0_dp/3.0_dp*lnsig2 - sqrt(2.0_dp*c_cut)*lnsig
+      y_hi = lnm_med + 2.0_dp*lnsig2 + sqrt(2.0_dp*c_cut)*lnsig
+
+      call size_grid(y_lo, y_hi, y)
+      w(:) = y(:) - (y(:) - lnm_med)**2/(2.0_dp*lnsig2)
+
+    case default
+      print*, 'opac_mie: size distribution not valid: ', idist
+      error stop 'opac_mie: size distribution not valid'
+    end select
+
+    !! Trapezoid rule, normalised to the condensed mass
+    w(:) = exp(w(:) - maxval(w))
+    w(1) = 0.5_dp*w(1)
+    w(n_size) = 0.5_dp*w(n_size)
+    w(:) = w(:)/sum(w)
+
+    do i = 1, n_size
+      r(i) = exp((y(i) + log(3.0_dp/(4.0_dp*pi*rho_d)))/3.0_dp)
+    end do
+
+  end subroutine size_dist
+
+  !! Uniform grid between y_lo and y_hi
+  pure subroutine size_grid(y_lo, y_hi, y)
+    implicit none
+
+    real(dp), intent(in) :: y_lo, y_hi
+    real(dp), dimension(n_size), intent(out) :: y
+
+    integer :: i
+
+    do i = 1, n_size
+      y(i) = y_lo + (y_hi - y_lo)*real(i-1,dp)/real(n_size-1,dp)
+    end do
+
+  end subroutine size_grid
+
+  !! Extinction and scattering efficiency, asymmetry factor of one particle size
+  subroutine mie_size(x, ri, q_ext, q_sca, g)
+    implicit none
+
+    real(dp), intent(in) :: x
+    complex(dp), intent(in) :: ri
+    real(dp), intent(out) :: q_ext, q_sca, g
+
+    real(dp) :: q_abs
+
+    if (x < 0.01_dp) then
+      !! Use Rayleigh approximation
+      call rayleigh(x, ri, q_abs, q_sca, q_ext, g)
+    else
+      !! Call LX-MIE with negative k value
+      !! Size parameter is limited to x_mie_max
+      call lxmie(cmplx(real(ri,dp),-aimag(ri),dp), min(x, x_mie_max), q_ext, q_sca, q_abs, g)
+    end if
+
+  end subroutine mie_size
 
   !! Rayleigh scattering regime x << 1, |mx| << 1
   !! i.e. small particles with minimal field changes
@@ -390,7 +531,7 @@ contains
     eimag = 2.0_dp * n * k
     m2e = cmplx(ereal,eimag,dp)
 
-  end function m2e  
+  end function m2e
 
   ! Perform linear interpolation in log10 space
   subroutine linear_log_interp(xval, x1, x2, y1, y2, yval)

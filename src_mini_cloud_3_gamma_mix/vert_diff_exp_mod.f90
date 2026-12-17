@@ -2,7 +2,6 @@ module vert_diff_exp_mod
   use, intrinsic :: iso_fortran_env
   implicit none
 
-
   integer, parameter :: dp = REAL64 ! Precision variable
 
   real(dp), parameter :: CFL = 0.95_dp
@@ -24,7 +23,7 @@ contains
     real(dp), dimension(nq), intent(in) :: q0
 
     real(dp), dimension(nlay,nq), intent(inout) :: q
-    
+
     real(dp), dimension(nlay,nq) :: qc, q_new, q_em, q_in
 
     integer :: k
@@ -45,7 +44,6 @@ contains
     pe(:) = pe_in(:) * 10.0_dp   ! Convert pascal to dyne cm-2
 
     grav = grav_in * 100.0_dp
-
 
     !! First calculate the vertical height (cm) assuming hydrostatic equilibrium and differences
     alte(nlev) = 0.0_dp
@@ -99,27 +97,27 @@ contains
       end if
 
       do n = 1, nq
-        qc(:,n) = max(qc(:,n),1e-99_dp)
+        qc(:,n) = max(qc(:,n),1e-37_dp)
       end do
 
       call compute_fluxes(nlay, delz_mid(:), delz(:), Kzze(:), rhoe(:), rho(:), nq, q0(:), qc(:,:), k1(:,:))
       q_in(:,:) = qc(:,:) + 0.5_dp * dt * k1(:,:)
-      q_in(:,:) = max(q_in(:,:), 1.0e-99_dp)
+      q_in(:,:) = max(q_in(:,:), 1.0e-37_dp)
       call compute_fluxes(nlay, delz_mid(:), delz(:), Kzze(:), rhoe(:), rho(:), nq, q0(:), q_in(:,:), k2(:,:))
       q_in(:,:) = qc(:,:) + 0.75_dp * dt * k2(:,:)
-      q_in(:,:) = max(q_in(:,:), 1.0e-99_dp)
+      q_in(:,:) = max(q_in(:,:), 1.0e-37_dp)
       call compute_fluxes(nlay, delz_mid(:), delz(:), Kzze(:), rhoe(:), rho(:), nq, q0(:), q_in(:,:), k3(:,:))
 
-      !! Update q_new 
+      !! Update q_new
       q_new(:,:) = qc(:,:) + dt * (2.0_dp / 9.0_dp * k1(:,:) + 3.0_dp / 9.0_dp * k2(:,:) + 4.0_dp / 9.0_dp * k3(:,:))
 
-      q_new(:,:) = max(q_new(:,:), 1.0e-99_dp)
+      q_new(:,:) = max(q_new(:,:), 1.0e-37_dp)
 
       !! Calculated q_embedded
       call compute_fluxes(nlay, delz_mid(:), delz(:), Kzze(:), rhoe(:), rho(:), nq, q0(:), q_new(:,:), k4(:,:))
       q_em(:,:) = qc(:,:) + dt * (7.0_dp / 24.0_dp * k1(:,:) + 1.0_dp / 4.0_dp * k2(:,:) + 1.0_dp / 3.0_dp * k3(:,:) &
         & + 1.0_dp/8.0_dp * k4(:,:))
-      q_em(:,:) = max(q_em(:,:), 1.0e-99_dp)
+      q_em(:,:) = max(q_em(:,:), 1.0e-37_dp)
 
       !! Compute error
       accept = 0
@@ -168,7 +166,6 @@ contains
         exit
       end if
 
-
     end do
 
     do k = 1, nlay
@@ -176,7 +173,7 @@ contains
     end do
 
     do n = 1, nq
-      q(:,n) = max(q(:,n),1e-99_dp)
+      q(:,n) = max(q(:,n),1e-37_dp)
     end do
 
   end subroutine vert_diff_exp
@@ -196,8 +193,8 @@ contains
     integer :: k, n
     real(dp), dimension(nlay+1, nq) :: face_flux
 
-    !! Form diffusive face fluxes.  The top face is zero-flux; q0 is a
-    !! Dirichlet value located at the bottom face, half a cell from q(nlay).
+    !! Diffusive fluxes at the faces - zero flux at the top,
+    !! fixed q0 at the bottom face
     do n = 1, nq
       face_flux(1,n) = 0.0_dp
       do k = 2, nlay

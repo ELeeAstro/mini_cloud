@@ -6,7 +6,7 @@ module vert_adv_exp_mod
   ! Numerics (match Python-translated version)
   real(dp), parameter :: TINY  = 1.0e-30_dp      ! denom guard
   real(dp), parameter :: TINY_SLOPE = 1.0e-300_dp ! Avoid division by zero
-  real(dp), parameter :: QMIN  = 1.0e-99_dp      ! positivity floor
+  real(dp), parameter :: QMIN  = 1.0e-37_dp      ! positivity floor
   real(dp), parameter :: CFL   = 0.85_dp         ! SSPRK(3,3)
 
   private
@@ -158,7 +158,6 @@ contains
     deallocate(alte, altm, dz, dzm, pl, pe, rho, rho_e, v_e, A)
     deallocate(q1, q2, rhs, sigma, wR_face, F)
   end subroutine vert_adv_exp
-
 
   ! ----- RHS: non-uniform MUSCL (downward flow, v_e >= 0) -----
   ! Reconstruct the column density rho*q

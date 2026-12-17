@@ -140,9 +140,7 @@ contains
 
       if (any(vf(:,n) < 0.0_dp)) status = ior(status, CSLM_WARN_V_CLIPPED)
 
-      ! Interpolate W=rho*v itself.  This is important for Epstein settling:
-      ! when v is proportional to 1/rho, a constant W remains exactly
-      ! constant at every face.
+      ! Interpolate the mass flux W = rho*v to the faces
       wcell = rho*max(0.0_dp, vf(:,n))
       wface(1) = wcell(1)
       do k = 2, nlay
@@ -188,8 +186,7 @@ contains
           end if
           error stop 'vert_adv_csl_mass: negative remapped cell mass'
         end if
-        ! The reconstruction and ordered departure points are positive by
-        ! construction.  max only removes round-off-sized negative values.
+        ! Remove round-off negative values
         cell_mass = max(0.0_dp, cell_mass)
         q_new(i) = cell_mass/dm(i)
         new_mass = new_mass + cell_mass
@@ -210,7 +207,6 @@ contains
 
   end subroutine vert_adv_csl_mass
 
-
   pure function cell_travel_time(dm, w1, w2) result(dtau)
     !! Travel time across a cell with linear W
     implicit none
@@ -225,7 +221,6 @@ contains
       dtau = dm*log(w2/w1)/(w2 - w1)
     end if
   end function cell_travel_time
-
 
   pure subroutine limited_slopes_local(nlay, dtau, fbar, slope)
     !! MC limited slopes of the cell-mean flux
@@ -249,7 +244,6 @@ contains
       slope(i) = sign(min(abs(mc_slope), max(0.0_dp, slope_bound)), mc_slope)
     end do
   end subroutine limited_slopes_local
-
 
   pure function mass_above_departure(iface, dt, nlay, dm, w_top, w_bot, q, &
                                      dtau, fbar, slope, prefix) result(mass)
@@ -296,7 +290,6 @@ contains
     mass = min(prefix(j+1), max(prefix(j), mass))
   end function mass_above_departure
 
-
   pure function minmod3(a, b, c) result(mm)
     implicit none
 
@@ -311,6 +304,5 @@ contains
       mm = 0.0_dp
     end if
   end function minmod3
-
 
 end module vert_adv_csl_mass_mod

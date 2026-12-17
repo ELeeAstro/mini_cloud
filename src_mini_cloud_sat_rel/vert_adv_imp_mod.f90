@@ -4,7 +4,7 @@ module vert_adv_imp_mod
 
   integer, parameter :: dp = REAL64
 
-  real(dp), parameter :: QMIN  = 1.0e-30_dp
+  real(dp), parameter :: QMIN  = 1.0e-37_dp
   real(dp), parameter :: EPS   = 1.0e-300_dp
   real(dp), parameter :: R_gas = 8.31446261815324e7_dp
   real(dp), parameter :: GAMMA = 2.0_dp - sqrt(2.0_dp)

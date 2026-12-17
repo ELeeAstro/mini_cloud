@@ -42,6 +42,9 @@ program test_mini_cloud_sat_rel
 
   integer :: dist
 
+  !! Gas mass per H atom at Solar [amu] (Amarsi & Grevesse 2026)
+  real(dp), parameter :: W_H = 1.371_dp
+
   logical :: end
 
   call progress_begin()
@@ -90,7 +93,7 @@ program test_mini_cloud_sat_rel
       p_top = log10(p_top)
       p_bot = log10(p_bot)
       do i = 1, nlev
-        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top) 
+        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top)
       end do
       do i = 1, nlay
       pl(i) = (pe(i+1) - pe(i)) / log(pe(i+1)/pe(i))
@@ -106,7 +109,7 @@ program test_mini_cloud_sat_rel
       nlines = 0
       do
         read(u,*,iostat=io)
-        if (io /= 0) then 
+        if (io /= 0) then
             exit
         end if
         nlines = nlines + 1
@@ -153,7 +156,7 @@ program test_mini_cloud_sat_rel
       grav = (10.0_dp**(4.25_dp))/100.0_dp
 
       !! Number density [cm-3] of layer
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))  
+      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
 
       !! Mass density of layer
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:)) ! Mass density [g cm-3]
@@ -186,17 +189,17 @@ program test_mini_cloud_sat_rel
       allocate(q_v(nlay,nsp), q_1(nlay,nsp), q0(2*nsp), q(nlay,2*nsp))
       allocate(vf(nlay,nsp), q_1_old(nlay,nsp), del(nlay))
 
-      q_v(:,:) = 1e-30_dp
-      q_1(:,:) = 1e-30_dp
+      q_v(:,:) = 1e-37_dp
+      q_1(:,:) = 1e-37_dp
 
-      q0(:) = 1e-30_dp
-      q0(1) = 1.17e-7_dp * mol_w_v(1)/mu(nlay)
+      q0(:) = 1e-37_dp
+      q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
 
       call init_opac_mie_sat_rel(nsp, sp, n_wl, wl, r_c, sigma, dist)
 
       time = 0.0_dp
       n = 0
-      q_1_old(:,:) = 1e-30_dp
+      q_1_old(:,:) = 1e-37_dp
 
       do n = 1, n_it
 
@@ -205,7 +208,7 @@ program test_mini_cloud_sat_rel
           !! Calculate settling velocity for this layer
           call mini_cloud_vf_sat_rel(Tl(i), pl(i), grav, mu(i), VMR(i,:), rho_d(1), sp_bg, r_c(1), sigma, vf(i,1), dist)
         end do
-        !$omp end parallel do  
+        !$omp end parallel do
 
         q(:,1:nsp) = q_v(:,:)
         q(:,nsp+1:2*nsp) = q_1(:,:)
@@ -231,7 +234,7 @@ program test_mini_cloud_sat_rel
               & met, tau_cond, q_v(i,j), q_1(i,j))
           end do
         end do
-        !$omp end parallel do  
+        !$omp end parallel do
 
         q(:,1:nsp) = q_v(:,:)
         q(:,nsp+1:2*nsp) = q_1(:,:)
@@ -246,11 +249,11 @@ program test_mini_cloud_sat_rel
           !! Calculate settling velocity for this layer
           call mini_cloud_vf_sat_rel(Tl(i), pl(i), grav, mu(i), VMR(i,:), rho_d(1), sp_bg, r_c(1), sigma, vf(i,1), dist)
         end do
-        !$omp end parallel do  
+        !$omp end parallel do
 
         q(:,1:nsp) = q_v(:,:)
         q(:,nsp+1:2*nsp) = q_1(:,:)
-        
+
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
                             vf(:,:), nsp, q(:,nsp+1:2*nsp))
@@ -259,8 +262,8 @@ program test_mini_cloud_sat_rel
                             vf(:,:), nsp, q(:,nsp+1:2*nsp))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-30_dp)
-        q_1(:,:) = max(q(:,nsp+1:2*nsp), 1e-30_dp)
+        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
+        q_1(:,:) = max(q(:,nsp+1:2*nsp), 1e-37_dp)
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -269,8 +272,6 @@ program test_mini_cloud_sat_rel
             & k_ext(i,:), ssa(i,:), g(i,:), dist)
         end do
         !$omp end parallel do
-
-
 
         end = .True.
 
@@ -378,20 +379,20 @@ program test_mini_cloud_sat_rel
       allocate(q_v(nlay,nsp), q_1(nlay,nsp), q0(2*nsp), q(nlay,2*nsp))
       allocate(vf(nlay,nsp), q_1_old(nlay,nsp), del(nlay))
 
-      q_v(:,:) = 1e-30_dp
-      q_1(:,:) = 1e-30_dp
+      q_v(:,:) = 1e-37_dp
+      q_1(:,:) = 1e-37_dp
 
-      q0(:) = 1e-30_dp
-      q0(1) = 9.33e-8_dp * mol_w_v(1)/mu(nlay)
-      q0(2) = 2.69e-6_dp * mol_w_v(2)/mu(nlay)
-      q0(3) = 2.88e-5_dp * mol_w_v(3)/mu(nlay)
-      q0(4) = 3.55e-5_dp * mol_w_v(4)/mu(nlay)
+      q0(:) = 1e-37_dp
+      q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
+      q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
+      q0(3) = 2.88e-5_dp * mol_w_v(3)/W_H
+      q0(4) = 3.63e-5_dp * mol_w_v(4)/W_H
 
       call init_opac_mie_sat_rel(nsp, sp, n_wl, wl, r_c, sigma, dist)
 
       time = 0.0_dp
       n = 0
-      q_1_old(:,:) = 1e-30_dp
+      q_1_old(:,:) = 1e-37_dp
 
       do n = 1, n_it
 
@@ -454,8 +455,8 @@ program test_mini_cloud_sat_rel
                             vf(:,:), nsp, q(:,nsp+1:2*nsp))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-30_dp)
-        q_1(:,:) = max(q(:,nsp+1:2*nsp), 1e-30_dp)
+        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
+        q_1(:,:) = max(q(:,nsp+1:2*nsp), 1e-37_dp)
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -495,7 +496,7 @@ program test_mini_cloud_sat_rel
 
       call output(n, time, nlay)
 
-    case default 
+    case default
       print*, 'Invalid test case example: ', example
       stop
     end select

@@ -9,7 +9,6 @@ module mini_cloud_vf_num_mod
   real(dp), parameter :: R_gas = 8.31446261815324e7_dp
   real(dp), parameter :: amu = 1.66053906892e-24_dp
 
-
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp / 3.0_dp * pi * r_seed**3
   real(dp), parameter :: r_num_min = 1.0e-30_dp
@@ -50,8 +49,8 @@ module mini_cloud_vf_num_mod
      2.65855168435630389e-07_dp ]
 
   real(dp), parameter :: N_c_min = 1.0e-20_dp      ! cm^-3
-  real(dp), parameter :: rho_c_min = 1.0e-40_dp    ! g cm^-3
-  real(dp), parameter :: q_active = 2.0e-30_dp   ! Minimum q_1 for clouds
+  real(dp), parameter :: rho_c_min = 1.0e-47_dp    ! g cm^-3
+  real(dp), parameter :: q_active = 2.0e-37_dp   ! Minimum q_1 for clouds
 
   !! Diameter, LJ potential and molecular weight for background gases
   real(dp), parameter :: d_OH = 3.06e-8_dp,   LJ_OH = 100.0_dp * kb,   molg_OH = 17.00734_dp
@@ -148,7 +147,7 @@ contains
       return
     end if
 
-    !! Volume-fraction weighted bulk density
+    !! Mean bulk density
     if (rho_c_t > 0.0_dp .and. all(rho_d(:) > 0.0_dp)) then
       rho_d_m = rho_c_t / sum(rho_c(:) / rho_d(:))
     else
@@ -160,8 +159,7 @@ contains
     !! Mean cloud-particle mass
     m_c = max(rho_c_t / N_c, m_seed)
 
-    !! Reconstruct lognormal width from N, rho_c, Z_c.
-    !! If q_2 is invalid or too small, fall back to monodisperse width.
+    !! Calculate log(sigma_m)**2
     if (Z_c_t > tiny_pos) then
       Z_c_t = max(Z_c_t, rho_c_t**2 / max(N_c, N_c_min))
       lnsig2 = max(log(max((N_c * Z_c_t) / max(rho_c_t**2, tiny_pos), 1.0_dp)), 0.0_dp)
@@ -171,7 +169,7 @@ contains
 
     lnsig = sqrt(lnsig2)
 
-    !! Match the microphysics limiter: 1.01 <= sigma_g <= 27 (sigma_r = sigma_g^(1/3) <= 3).
+    !! Lognormal width, limited to 1.01 <= sigma_m <= 27
     sig_g = max(exp(lnsig), 1.01_dp)
     sig_g = min(sig_g, 27.0_dp)
     lnsig = log(sig_g)
@@ -205,7 +203,6 @@ contains
     end subroutine cleanup_local
 
   end subroutine mini_cloud_vf
-
 
   subroutine lognormal_moment_velocities(m_med, lnsig, rho_d_m, rho, eta, mfp, grav, v_f)
     implicit none
@@ -281,7 +278,6 @@ contains
 
   end subroutine lognormal_moment_velocities
 
-
   !! Settling velocity of a single particle
   !! g5 = r^(1/5), v_st = Stokes factor, c_R = Reynolds number factor
   pure real(dp) function terminal_velocity_particle(g5, v_st, c_R, mfp) result(v)
@@ -297,7 +293,6 @@ contains
     v = max(v_st*r**2*beta/(Rey*sqrt(sqrt(Rey))), v_floor)
 
   end function terminal_velocity_particle
-
 
   subroutine eta_construct(n_bg, sp_bg, VMR_bg, T, eta_out)
     implicit none

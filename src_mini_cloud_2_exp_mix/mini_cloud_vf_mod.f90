@@ -8,7 +8,7 @@ module mini_cloud_vf_mod
   real(dp), parameter :: kb = 1.380649e-16_dp
   real(dp), parameter :: R_gas = 8.31446261815324e7_dp
   real(dp), parameter :: amu = 1.66053906892e-24_dp
-  
+
   real(dp), parameter :: third = 1.0_dp/3.0_dp
   real(dp), parameter :: twothird = 2.0_dp/3.0_dp
 
@@ -67,7 +67,7 @@ module mini_cloud_vf_mod
 
   contains
 
-  subroutine mini_cloud_vf(T_in, P_in, grav_in, mu_in, bg_VMR_in, rho_d, sp_bg, & 
+  subroutine mini_cloud_vf(T_in, P_in, grav_in, mu_in, bg_VMR_in, rho_d, sp_bg, &
     & ndust, q_0, q_1, v_f)
     implicit none
 
@@ -87,15 +87,15 @@ module mini_cloud_vf_mod
     real(dp) :: m_c, N_c, rho_c_t, rho_d_m, m_seed, V_tot
     real(dp), dimension(ndust) :: rho_c
 
-    real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-40_dp
-    real(dp), parameter :: q_active = 2.0e-30_dp   ! Minimum q_1 for clouds
+    real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-47_dp
+    real(dp), parameter :: q_active = 2.0e-37_dp   ! Minimum q_1 for clouds
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
     p = P_in * 10.0_dp   ! Convert pascal to dyne cm-2
 
     !! Number density [cm-3] of layer
-    nd_atm = p/(kb*T)  
+    nd_atm = p/(kb*T)
 
     n_bg = size(bg_VMR_in)
     allocate(VMR_bg(n_bg))
@@ -139,7 +139,7 @@ module mini_cloud_vf_mod
     !! Mean mass of particle
     m_c = max(rho_c_t/N_c,m_seed)
 
-    !! Bulk density of compact internally mixed particles from additive material volumes
+    !! Mean bulk density
     V_tot = sum(rho_c(:)/rho_d(:))
     if (V_tot > 0.0_dp) then
       rho_d_m = rho_c_t/V_tot
@@ -166,7 +166,7 @@ module mini_cloud_vf_mod
     real(dp), intent(in) :: T
 
     real(dp), intent(out) :: eta_out
-    
+
     integer :: i, j
     real(dp) :: bot, Eij, part
     real(dp), dimension(n_bg) :: y
@@ -219,7 +219,7 @@ module mini_cloud_vf_mod
       case('N2')
         d_g(i) = d_N2
         LJ_g(i) = LJ_N2
-        molg_g(i) = molg_N2 
+        molg_g(i) = molg_N2
       case('HCN')
         d_g(i) = d_HCN
         LJ_g(i) = LJ_HCN
@@ -234,9 +234,9 @@ module mini_cloud_vf_mod
       end select
 
     end do
-    
+
     !! Davidson (1993) mixing rule
-    
+
     !! First calculate each species eta
     do i = 1, n_bg
       eta_g(i) = (5.0_dp/16.0_dp) * (sqrt(pi*(molg_g(i)*amu)*kb*T)/(pi*d_g(i)**2)) &

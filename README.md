@@ -19,7 +19,16 @@ The code is under active development, expect frequent bug fixes, improvements an
 | `src_mini_cloud_3_lognormal_mix` | log-normal | 3 | mixed grains | research/development |
 | `src_mini_cloud_ori` | | | | legacy original mini-cloud |
 
-See [COMPARISON.md](COMPARISON.md) for the processes, assumptions and limits of each scheme, and how to choose one.
+Choosing a scheme:
+
+- fast, or particle size known from elsewhere: `sat_rel`
+- coupling to dynamics with several species: `2_mono_mix`
+- one species that evaporates to the same molecule (e.g. KCl): a single species scheme gives the same answer as its `_mix` version
+- width of the size distribution needed: `3_gamma` or `3_lognormal`, running both shows how much the assumed shape matters
+
+Al2O3, the silicates and other condensates that form from several gases need a `_mix` scheme or `sat_rel`.
+
+[AGENTS.md](AGENTS.md) is a guide for LLM coding agents, with the theory, numerics, coding style and known problems in one place.
 
 ## Requirements
 
@@ -37,9 +46,9 @@ cd ..
 ./mini_cloud_2_mono_mix
 ```
 
-Run from the repository root, as the input data and output directories are relative to it. Set `OMP_NUM_THREADS` to choose the number of threads.
+Run from the repository root, as the input data and output directories are relative to it. Set `OMP_NUM_THREADS` to choose the number of threads. `make debug` builds with bounds checks and floating point traps. The test case is chosen with `example` in `test_main.f90`.
 
-Output is written to the matching `results_*` directory. The results in the repository are from these test cases:
+Output is written to the matching `results_*` directory, replacing the saved results. The results in the repository are from these test cases:
 
 - single species schemes: KCl in a 400 K Y dwarf, log g = 4.25 (`tracers.txt`, `tracers_425.txt`) and log g = 3.25 (`tracers_325.txt`, run with a 1000 s time step)
 - `_mix` schemes and sat_rel: TiO2, Al2O3, Fe and Mg2SiO4 in an L-T transition dwarf
@@ -85,16 +94,32 @@ call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg
 - All reals are double precision. `sp` and `sp_bg` are `character(len=20)`.
 - Species 1 provides the nucleation seeds, so it must be one that can nucleate: TiO2, SiO, C, KCl or NaCl.
 - `q_v` is the mass of the key vapour species (e.g. Al for Al2O3, Mg for Mg2SiO4), not of the condensate.
-- Keep tracers positive after transport, the test cases use a minimum of 1e-30.
+- Keep tracers positive after transport, the test cases use a minimum of 1e-37 (within single precision).
 - The calls can be made inside an OpenMP loop over layers. Compile all files with the same OpenMP flag.
 - The test cases split each step into half steps of settling and diffusion on either side of the microphysics, see example 3 in `test_main.f90`.
-- The opacity module reads `nk_tables/` relative to the run directory.
+- For single precision output, apply the 1e-37 minimum again before writing, as transport can leave smaller values. Convert to double precision before multiplying tracers.
 
 The other schemes have similar calls:
 
-- single species schemes: no `met`, `cp`, `nsp` and `dTdt`
-- three-moment schemes: an extra tracer `q_2`, the second mass moment density / gas mass density
+- single species schemes: no `met`, `cp`, `nsp` and `dTdt`. Set the module variables `rho_d` and `mol_w_sp` before the first call
+- three-moment schemes: an extra tracer `q_2`, the second mass moment density / gas mass density [g]. Call `reproject_q2` after transport to keep it consistent with `q_0` and `q_1`
 - exponential, gamma and log-normal schemes: a separate settling velocity for each moment
+
+The opacity of a layer is calculated with
+
+```fortran
+use mini_cloud_opac_mie_mod, only : opac_mie
+
+call opac_mie(nsp, sp, T, mu, p, q_0, q_1, rho_d, n_wl, wl, k_ext, alb, gg)
+```
+
+with `wl(n_wl)` the wavelengths [um], `k_ext` the extinction opacity [cm2 per g of gas], `alb` the single scattering albedo and `gg` the asymmetry factor. This uses one particle size. All schemes except `2_mono` have optional arguments at the end:
+
+- `idist_in`: integrate over a size distribution, `dist_exp`, `dist_gamma` or `dist_lognormal`
+- `q_2`: needed for the gamma and log-normal distributions
+- `single_in`: `.True.` to use only the effective radius of the distribution
+
+The n,k tables are read from `nk_tables/`, relative to the run directory, on the first call. Keep the species and wavelengths the same within a run.
 
 The saturation relaxation scheme is called for each species:
 

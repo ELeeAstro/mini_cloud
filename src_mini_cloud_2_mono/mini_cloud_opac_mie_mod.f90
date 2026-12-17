@@ -13,8 +13,6 @@ module mini_cloud_opac_mie_mod
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
 
-
-  
   type nk_table
 
     character(len=20) :: name
@@ -22,7 +20,7 @@ module mini_cloud_opac_mie_mod
 
     real(dp), allocatable, dimension(:) :: n, k
 
-  end type nk_table  
+  end type nk_table
 
   character(len=*), parameter :: p_2_nk = 'nk_tables/'
 
@@ -97,12 +95,12 @@ contains
 
     !! Particle cross-section
     xsec = pi * r_c**2
-    
+
     b_mix(:) = 1.0_dp
 
     do l = 1, n_wl
 
-      !! Size parameter 
+      !! Size parameter
       x = (2.0_dp * pi * r_c) / (wl(l) * 1e-4_dp)
 
       !! Refractive index
@@ -381,7 +379,7 @@ contains
     eimag = 2.0_dp * n * k
     m2e = cmplx(ereal,eimag,dp)
 
-  end function m2e  
+  end function m2e
 
   ! Perform linear interpolation in log10 space
   subroutine linear_log_interp(xval, x1, x2, y1, y2, yval)

@@ -2,7 +2,7 @@ program test_mini_cloud_2
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
   use mini_cloud_2_exp_mod, only : mini_cloud_2_exp, rho_d, mol_w_sp
   use mini_cloud_vf_mod, only : mini_cloud_vf
-  use mini_cloud_opac_mie_mod, only : opac_mie
+  use mini_cloud_opac_mie_mod, only : opac_mie, dist_exp
   use vert_diff_exp_mod, only : vert_diff_exp
   use vert_adv_exp_mod, only : vert_adv_exp
   use vert_adv_csl_mass_mod, only : vert_adv_csl_mass
@@ -41,6 +41,13 @@ program test_mini_cloud_2
   real(dp) :: p_bot, p_top
   real(dp), allocatable, dimension(:) :: T_f, p_f
   real(dp) :: m_seed
+
+  !! Size distribution for the opacity, single = use the effective radius only
+  integer, parameter :: opac_dist = dist_exp
+  logical, parameter :: opac_single = .False.
+
+  !! Gas mass per H atom at Solar [amu] (Amarsi & Grevesse 2026)
+  real(dp), parameter :: W_H = 1.371_dp
 
   logical :: end
 
@@ -100,13 +107,12 @@ program test_mini_cloud_2
       allocate(r_c(nlay), m_c(nlay), vf_q(nlay,2))
 
       !! Initial conditions
-      q_v(1) = 1.17e-7_dp  ! ~K abundance ratio at Solar (VMR)
-      q_0(1) = 1.0e-30_dp    ! ~Zero clouds at start 
-      q_1(1) = 1.0e-30_dp
-
+      q_v(1) = 1.17e-7_dp  ! ~K abundance ratio at Solar (per H atom)
+      q_0(1) = 1.0e-37_dp    ! ~Zero clouds at start
+      q_1(1) = 1.0e-37_dp
 
       !! Change vapur VMR to mass density ratio
-      q_v(1) = q_v(1) * mol_w_sp/mu(1)
+      q_v(1) = q_v(1) * mol_w_sp/W_H
 
       m_seed = V_seed * rho_d
 
@@ -116,7 +122,7 @@ program test_mini_cloud_2
         Tl(1) = 1600.0_dp + 1000.0_dp * sin(2.0_dp * 3.14_dp * 0.01_dp *  time)
 
         !! Number density [cm-3] of layer
-        nd_atm(1) = (pl(1)*10.0_dp)/(kb*Tl(1))  
+        nd_atm(1) = (pl(1)*10.0_dp)/(kb*Tl(1))
 
         !! Mass density of layer
         rho(1) = (pl(1)*10.0_dp*mu(1)*amu)/(kb * Tl(1)) ! Mass density [g cm-3]
@@ -128,7 +134,8 @@ program test_mini_cloud_2
         call mini_cloud_vf(Tl(1), pl(1), grav, mu(1), VMR(1,:), rho_d, sp_bg, q_0(1), q_1(1), vf_q(1,:))
 
         !! Calculate the opacity at the weavelength grid
-        call opac_mie(1, sp, Tl(1), mu(1), pl(1), q_0(1), q_1(1), rho_d, n_wl, wl(:), k_ext(1,:), ssa(1,:), g(1,:))
+        call opac_mie(1, sp, Tl(1), mu(1), pl(1), q_0(1), q_1(1), rho_d, n_wl, wl(:), k_ext(1,:), ssa(1,:), g(1,:), &
+          & opac_dist, single_in=opac_single)
 
         !! increment time
         time = time + t_step
@@ -173,7 +180,7 @@ program test_mini_cloud_2
       p_top = log10(p_top)
       p_bot = log10(p_bot)
       do i = 1, nlev
-        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top) 
+        pe(i) = 10.0_dp**((p_bot-p_top) * real(i-1,dp) / real(nlev-1,dp) + p_top)
       end do
       do i = 1, nlay
       pl(i) = (pe(i+1) - pe(i)) / log(pe(i+1)/pe(i))
@@ -189,7 +196,7 @@ program test_mini_cloud_2
       nlines = 0
       do
         read(u,*,iostat=io)
-        if (io /= 0) then 
+        if (io /= 0) then
             exit
         end if
         nlines = nlines + 1
@@ -236,11 +243,11 @@ program test_mini_cloud_2
       grav = (10.0_dp**(4.25_dp))/100.0_dp
 
       !! Number density [cm-3] of layer
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))  
+      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
 
       !! Mass density of layer
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:)) ! Mass density [g cm-3]
-      
+
       !! Assume constant H2, He and H background VMR @ approx solar
       allocate(VMR(nlay,2),sp_bg(2))
       sp_bg = (/'H2','He'/)
@@ -255,23 +262,21 @@ program test_mini_cloud_2
       allocate(q_v(nlay), q_0(nlay), q_1(nlay), q0(3), q(nlay,3))
       allocate(r_c(nlay), m_c(nlay), vf_q(nlay,2), r_c_old(nlay), del(nlay))
 
-      q_v(:) = 1e-30_dp
-      q_0(:) = 1e-30_dp
-      q_1(:) = 1e-30_dp
+      q_v(:) = 1e-37_dp
+      q_0(:) = 1e-37_dp
+      q_1(:) = 1e-37_dp
 
-      q0(1) = 1.17e-7_dp * mol_w_sp/mu(nlay)
-      q0(2) = 1e-30_dp
-      q0(3) = 1e-30_dp
+      q0(1) = 1.17e-7_dp * mol_w_sp/W_H
+      q0(2) = 1e-37_dp
+      q0(3) = 1e-37_dp
 
       m_seed = V_seed * rho_d
-
 
       time = 0.0_dp
       n = 0
 
       r_c_old(:) = r_seed * 1e4_dp
 
-   
       do n = 1, n_it
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
@@ -377,13 +382,14 @@ program test_mini_cloud_2
 
       !! Find the opacity of the final state
       do i = 1, nlay
-        call opac_mie(1, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i), rho_d, n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:))
+        call opac_mie(1, sp, Tl(i), mu(i), pl(i), q_0(i), q_1(i), rho_d, n_wl, wl, k_ext(i,:), ssa(i,:), g(i,:), &
+          & opac_dist, single_in=opac_single)
       end do
 
       !! mini-cloud test output
       call output(n, time, nlay)
 
-    case default 
+    case default
       print*, 'Invalid test case example: ', example
       stop
     end select

@@ -17,15 +17,19 @@ module mini_cloud_3_lognormal_mod
   real(dp), parameter :: third = 1.0_dp/3.0_dp
   real(dp), parameter :: twothird = 2.0_dp/3.0_dp
 
-  !! Seed evaporation smoothing limits (mantle mass in seed masses, undersaturation 1 - S)
+  !! Seed evaporation limits - mantle mass [m_seed] and undersaturation (1 - S)
   real(dp), parameter :: seed_mantle_eps = 1.0e-3_dp
   real(dp), parameter :: seed_sat_ramp = 0.01_dp
-  !! Evaporation is tapered when less than evap_taper_eps seed masses remain
+  !! Evaporation limit - remaining mantle mass [m_seed]
   real(dp), parameter :: evap_taper_eps = 1.0e-3_dp
-  !! Kn range for blending the continuum and free molecular collision efficiency
+  !! Kn limits for the collision efficiency interpolation
   real(dp), parameter :: coal_Kn_lo = 0.5_dp, coal_Kn_hi = 2.0_dp
-  !! Floor for q_2, far below the q_0 and q_1 floor
-  real(dp), parameter, public :: q2_floor = 1.0e-200_dp
+  !! Absolute tolerance of q_1 relative to q_1 + q_v
+  real(dp), parameter :: atol_q1_rel = 1.0e-12_dp
+  !! Floor for tracers
+  real(dp), parameter :: tracer_floor = 1.0e-37_dp
+  !! Floor for q_2
+  real(dp), parameter, public :: q2_floor = 1.0e-37_dp
 
   !! Conversions to dyne
   real(dp), parameter :: bar = 1.0e6_dp ! bar to dyne
@@ -75,9 +79,7 @@ module mini_cloud_3_lognormal_mod
 
   !$omp threadprivate(d_g, LJ_g, molg_g, eta_g)
 
-
-  !! Bounds on the mass-space lognormal width sigma_m (radius-space sigma_r = sigma_m**(1/3)).
-  !! Used for the rates in RHS_mom and by reproject_q2; mini_cloud_vf*_mod use the same values.
+  !! Limits of the lognormal mass width sigma_m
   real(dp), parameter, public :: sig_m_min = 1.01_dp    ! sigma_r ~ 1.0033
   real(dp), parameter, public :: sig_m_max = 27.0_dp    ! sigma_r = 3
   real(dp), parameter :: lnsig2_min = log(sig_m_min)**2
@@ -87,15 +89,8 @@ module mini_cloud_3_lognormal_mod
   private :: calc_coal, calc_coag, calc_cond, calc_hom_nuc, calc_seed_evap, &
     & p_vap_sp, surface_tension, eta_construct
 
-
   !! DLSODE message flag, shared between threads
   logical :: dlsode_msg_set = .False.
-
-
-
-
-  !! Absolute tolerance of q_1 relative to q_1 + q_v
-  real(dp), parameter :: atol_q1_rel = 1.0e-12_dp
 
   contains
 
@@ -153,7 +148,7 @@ module mini_cloud_3_lognormal_mod
     grav = grav_in * 100.0_dp
 
     !! Number density [cm-3] of layer
-    nd_atm = p/(kb*T)  
+    nd_atm = p/(kb*T)
 
     !! Mass density of layer
     rho = (p*mu*amu)/(kb * T) ! Mass density [g cm-3]
@@ -221,7 +216,7 @@ module mini_cloud_3_lognormal_mod
 
     itol = 2
     rtol = 1.0e-3_dp           ! Relative tolerances for each scalar
-    atol = 1.0e-30_dp               ! Absolute tolerance for each scalar (floor value)
+    atol = 1.0e-30_dp               ! Absolute tolerance for each scalar
 
     rwork(:) = 0.0_dp
     iwork(:) = 0
@@ -234,22 +229,20 @@ module mini_cloud_3_lognormal_mod
     iwork(6) = 1000000               ! Max number of internal steps
     iwork(7) = 1                ! Number of error messages
 
-
     allocate(y(n_eq))
 
-    !! Give tracer values to y
     !! Keep q_2 within the distribution limits
     call reproject_q2(q_0, q_1, q_2, nd_atm, rho)
 
+    !! Give tracer values to y
     y(1) = q_0
     y(2) = q_1
     y(3) = q_2
-    y(4) = q_v 
+    y(4) = q_v
 
     !! Limit y values
-    y(:) = max(y(:),1e-30_dp)
+    y(:) = max(y(:),tracer_floor)
     y(3) = max(q_2, q2_floor)
-
 
     !! Absolute tolerance for each tracer
     allocate(atol_v(n_eq))
@@ -272,7 +265,7 @@ module mini_cloud_3_lognormal_mod
     ncall = 0
     nfail = 0
 
-    !! Integrate to t_end, restarting from the last good state if DLSODE fails
+    !! Integrate to t_end, restart if DLSODE fails
     do while ((t_now < t_end) .and. (ncall < 100))
 
       call DLSODE (RHS_mom, n_eq, y, t_now, t_end, itol, rtol, atol_v, itask, &
@@ -294,9 +287,12 @@ module mini_cloud_3_lognormal_mod
       print*, 'dlsode: incomplete integration (istate, layer, t, t_end): ', istate, ilay, t_now, t_end
     end if
 
+    !! Return over-evaporated condensate to the vapour
+    y(4) = y(4) + min(y(2), 0.0_dp)
+
     !! Limit y values
     q_2 = max(y(3), q2_floor)
-    y(:) = max(y(:),1e-30_dp)
+    y(:) = max(y(:),tracer_floor)
 
     !! Give y values to tracers
     q_0 = y(1)
@@ -317,12 +313,12 @@ module mini_cloud_3_lognormal_mod
     real(dp), intent(in) :: q_0, nd_atm_in, rho_in   ! air number density [cm-3] and mass density [g cm-3]
     real(dp), intent(in) :: q_1
     real(dp), intent(inout) :: q_2
-    real(dp), parameter :: q_active = 2.0e-30_dp   ! Minimum q_1 for clouds
+    real(dp), parameter :: q_active = 2.0e-37_dp   ! Minimum q_1 for clouds
     real(dp) :: q1t, lnsig2, c
 
     q1t = q_1
     c = nd_atm_in/rho_in
-    if ((q_0 <= 0.0_dp) .or. (q1t <= q_active)) return   ! active = condensed mass present; q_0 may sit at the floor
+    if ((q_0 <= 0.0_dp) .or. (q1t <= q_active)) return
 
     lnsig2 = log(max(q_0 * max(q_2, 1.0e-300_dp) * c / q1t**2, 1.0e-300_dp))
     if (lnsig2 > lnsig2_max) then
@@ -330,6 +326,7 @@ module mini_cloud_3_lognormal_mod
     else if (lnsig2 < lnsig2_min) then
       q_2 = q1t**2 * exp(lnsig2_min) / (q_0 * c)
     end if
+    q_2 = max(q_2, q2_floor)
 
   end subroutine reproject_q2
 
@@ -347,55 +344,50 @@ module mini_cloud_3_lognormal_mod
     real(dp) :: f_cond1, f_cond2
     real(dp) :: f_nuc_hom, f_seed_evap
     real(dp) :: f_coal0, f_coag0, f_coal2, f_coag2
-    real(dp) :: m_c, m_med, r_c, r_med, r_n
+    real(dp) :: m_c, m_med, r_c, r_med
     real(dp) :: sat, St, Rey, exp_fac, Kn_c, r_rey
     real(dp), dimension(2) :: vf
     real(dp) :: p_v, n_v
 
     real(dp) :: lnsig2
-    real(dp) ::  Kn, Kn_m, Kn_n
-    real(dp), dimension(n_eq) :: yl
+    real(dp) ::  Kn
+    real(dp) :: N_c, rho_c, Z_c, rho_v
+    real(dp), dimension(n_eq) :: y_eval
 
     !! In this routine, you calculate the instantaneous new fluxes (f) for each moment
     !! The current values of each moment (y) are typically kept constant
     !! Basically, you solve for the RHS of the ODE for each moment
 
-    !! Work on a floored local copy in physical units: DLSODE's y must not be modified here
-    !! (it is the solver's trial state, also used for the finite-difference Jacobian, mf = 22).
-    yl(:) = max(y(:),1e-30_dp)
-    yl(3) = max(y(3), q2_floor)
-    yl(1) = yl(1)*nd_atm    ! number density [cm-3]
-    yl(2) = yl(2)*rho       ! mass density [g cm-3]
-    yl(3) = yl(3)*rho       ! second mass moment [g2 cm-3]
-    yl(4) = yl(4)*rho       ! vapour mass density [g cm-3]
+    !! Limit y values
+    y_eval(:) = max(y(:),tracer_floor)
+    y_eval(3) = max(y(3), q2_floor)
+
+    !! Convert y to real physical numbers to calculate f
+    N_c = y_eval(1)*nd_atm ! Convert to real number density
+    rho_c = y_eval(2)*rho   ! Convert to real mass density
+    Z_c = y_eval(3)*rho   ! Convert to real second mass moment density
+    rho_v = y_eval(4)*rho   ! Convert to real mass density
 
     !! Find the true vapour VMR
-    p_v = yl(4) * Rd_v * T     !! Pressure of vapour
+    p_v = rho_v * Rd_v * T     !! Pressure of vapour
     n_v = p_v/(kb*T)        !! Number density of vapour
 
-    !! Calculate log(sigma_g)**2
-    lnsig2 = min(max(log((yl(1)*yl(3))/(yl(2)**2)), lnsig2_min), lnsig2_max)
-  
+    !! Calculate log(sigma_m)**2
+    lnsig2 = min(max(log((N_c*Z_c)/(rho_c**2)), lnsig2_min), lnsig2_max)
+
     !! Mean mass of particle
-    m_c = max(yl(2)/yl(1), m_seed)
+    m_c = max(rho_c/N_c, m_seed)
     !! Median mass of particle
     e72 = exp(lnsig2/72.0_dp)
     m_med = m_c * e72**(-36)
 
     !! Mass weighted mean radius of particle
-    r_m = ((3.0_dp*m_c)/(4.0_dp*pi*rho_d))**(third)   ! mean-mass radius
+    r_m = ((3.0_dp*m_c)/(4.0_dp*pi*rho_d))**(third)
     r_med = r_m * e72**(-12)
-    !! Number weighted mean radius of particle
-    r_n = r_med * e72**4
     r_c = max(r_m, r_seed)
-
 
     !! Knudsen number
     Kn = mfp/r_med
-
-    !! Population averaged Knudsen number for n, m and m^2
-    Kn_n = Kn * e72**4
-    Kn_m = Kn * e72**(-20)
 
     !! Now find moment dependent settling velocities (Jung et al. 2012 slip factor)
     Kn_c = mfp/r_c
@@ -415,33 +407,33 @@ module mini_cloud_3_lognormal_mod
     sat = p_v/p_vap
 
     !! Calculate condensation rate
-    call calc_cond(n_eq, yl, r_med, Kn, n_v, sat, lnsig2, f_cond1, f_cond2)
+    call calc_cond(r_med, Kn, n_v, sat, lnsig2, f_cond1, f_cond2)
 
     !! Limit evaporation to the mantle mass
     if (f_cond1 < 0.0_dp) then
-      mantle = max(yl(2) - yl(1)*m_seed, 0.0_dp)
-      phi_evap = mantle/(mantle + evap_taper_eps*yl(1)*m_seed)
+      mantle = max(rho_c - N_c*m_seed, 0.0_dp)
+      phi_evap = mantle/(mantle + evap_taper_eps*N_c*m_seed)
       f_cond1 = f_cond1 * phi_evap
       f_cond2 = f_cond2 * phi_evap
     end if
 
     !! Calculate homogenous nucleation rate
-    call calc_hom_nuc(n_eq, yl, sat, n_v, f_nuc_hom)
+    call calc_hom_nuc(sat, n_v, f_nuc_hom)
 
     !! Calculate seed particle evaporation rate
-    call calc_seed_evap(n_eq, yl, m_c, sat, f_seed_evap)
+    call calc_seed_evap(N_c, m_c, sat, f_seed_evap)
 
     !! Calculate the coagulation rate
     call calc_coag(m_med, r_med, lnsig2, Kn, f_coag0, f_coag2)
 
     !! Calculate the coalescence rate
-    call calc_coal(r_med, r_n, r_c, vf, lnsig2, Kn_n, Kn_m, f_coal0, f_coal2)
+    call calc_coal(r_med, lnsig2, Kn, vf, f_coal0, f_coal2)
 
     !! Calculate final net flux rate for each moment and vapour
-    !! Seed evaporation removes whole particles of mean mass
-    f(1) = (f_nuc_hom + f_seed_evap) + (f_coag0 + f_coal0)*yl(1)**2
-    f(2) = m_seed*f_nuc_hom + (yl(2)/yl(1))*f_seed_evap + f_cond1*yl(1)
-    f(3) = m_seed**2*f_nuc_hom + (yl(3)/yl(1))*f_seed_evap + 2.0_dp*f_cond2*yl(2) + (f_coag2 + f_coal2)*yl(2)**2
+    !! Seed evaporation removes particles of mean mass
+    f(1) = (f_nuc_hom + f_seed_evap) + (f_coag0 + f_coal0)*N_c**2
+    f(2) = m_seed*f_nuc_hom + (rho_c/N_c)*f_seed_evap + f_cond1*N_c
+    f(3) = m_seed**2*f_nuc_hom + (Z_c/N_c)*f_seed_evap + 2.0_dp*f_cond2*rho_c + (f_coag2 + f_coal2)*rho_c**2
     f(4) = -f(2)
 
     !! Convert f to ratios
@@ -460,13 +452,11 @@ module mini_cloud_3_lognormal_mod
   end function pow_m54
 
   !! Condensation and evaporation
-  subroutine calc_cond(n_eq, y, r_med, Kn, n_v, sat, lnsig2, dmdt1, dmdt2)
+  subroutine calc_cond(r_med, Kn, n_v, sat, lnsig2, dmdt1, dmdt2)
     implicit none
 
     real(dp) :: e72
 
-    integer, intent(in) :: n_eq
-    real(dp), dimension(n_eq), intent(in) :: y 
     real(dp), intent(in) :: r_med, Kn, n_v, sat, lnsig2
 
     real(dp), intent(out) :: dmdt1, dmdt2
@@ -500,11 +490,9 @@ module mini_cloud_3_lognormal_mod
   end subroutine calc_cond
 
   !! Classical nucleation theory (CNT)
-  subroutine calc_hom_nuc(n_eq, y, sat, n_v, J_hom)
+  subroutine calc_hom_nuc(sat, n_v, J_hom)
     implicit none
 
-    integer, intent(in) :: n_eq
-    real(dp), dimension(n_eq), intent(in) :: y 
     real(dp), intent(in) :: sat, n_v
 
     real(dp), intent(out) :: J_hom
@@ -551,20 +539,27 @@ module mini_cloud_3_lognormal_mod
       !! Finally calculate J_star [cm-3 s-1] ! Note underfloat limiter here
       J_hom = n_v * tau_gr * Zel * exp(max(-300.0_dp, N_star_1*ln_ss - dg_rt))
 
-    else 
+    else
       !! Unsaturated, zero nucleation
       J_hom = 0.0_dp
     end if
-    
+
   end subroutine calc_hom_nuc
 
-  !! Gravitational collision efficiency
-  pure elemental real(dp) function coal_eff(Kn, Stk) result(E)
+  !! Gravitational collision efficiency (Vallee et al. 2018)
+  pure elemental real(dp) function coal_eff(Kn, Stk, Re) result(E)
+    !! Re = Reynolds number of the collector (diameter)
     implicit none
-    real(dp), intent(in) :: Kn, Stk
-    real(dp) :: w
+    real(dp), intent(in) :: Kn, Stk, Re
+    real(dp) :: w, lRe, Stk_c
+
+    !! Critical Stokes number (Slinn 1983)
+    lRe = log(1.0_dp + 0.5_dp*Re)
+    Stk_c = (1.2_dp + lRe/12.0_dp)/(1.0_dp + lRe)
+
     w = smootherstep(log(Kn/coal_Kn_lo)/log(coal_Kn_hi/coal_Kn_lo))
-    E = w + (1.0_dp - w)*max(0.0_dp, 1.0_dp - 0.42_dp*max(Stk, 1.0e-300_dp)**(-0.75_dp))
+    E = w + (1.0_dp - w)*max(0.0_dp, (Stk - Stk_c)/(Stk + 2.0_dp*Stk_c))
+
   end function coal_eff
 
   pure elemental real(dp) function fuchs_sutugin(x, alpha) result(beta)
@@ -594,12 +589,10 @@ module mini_cloud_3_lognormal_mod
   end function seed_mantle_weight
 
   !! Seed particle evaporation
-  subroutine calc_seed_evap(n_eq, y, m_c, sat, J_evap)
+  subroutine calc_seed_evap(N_c, m_c, sat, J_evap)
     implicit none
 
-    integer, intent(in) :: n_eq
-    real(dp), dimension(n_eq), intent(in) :: y
-    real(dp), intent(in) :: m_c, sat
+    real(dp), intent(in) :: N_c, m_c, sat
 
     real(dp), intent(out) :: J_evap
 
@@ -610,12 +603,12 @@ module mini_cloud_3_lognormal_mod
       !! Saturated, seeds cannot evaporate
       J_evap = 0.0_dp
 
-    else 
+    else
 
       !! Check if average mass is around 0.1% the seed particle mass
       !! This means the core is (probably) exposed to the air and can evaporate freely
       tau_evap = 0.1_dp
-      J_evap = -y(1)/tau_evap * seed_mantle_weight(m_c, m_seed) * smootherstep((1.0_dp - sat)/seed_sat_ramp)
+      J_evap = -N_c/tau_evap * seed_mantle_weight(m_c, m_seed) * smootherstep((1.0_dp - sat)/seed_sat_ramp)
 
     end if
 
@@ -651,7 +644,7 @@ module mini_cloud_3_lognormal_mod
       & + Kn*(slip_A(Kn*e72**(-20))*e72**(-20) &
       & + slip_A(Kn*e72**(-12))*e72**(-4))
 
-    !! sqrt(1/m1 + 1/m2) ~ m1^-1/2 + m2^-1/2 + (sqrt(2) - 2)*(m1*m2)^-1/4, exact for m1 = m2
+    !! Approximate sqrt(1/m1 + 1/m2), exact for m1 = m2
     exp_fac_h_0 = e72**25 + 2.0_dp*e72**5 + e72**1 + c_ab*sqrt(e72)*(e72**8 + 1.0_dp)
     exp_fac_h_2 = e72**37 + 2.0_dp*e72**17 + e72**13 + c_ab*sqrt(e72)*e72**12*(e72**8 + 1.0_dp)
 
@@ -660,7 +653,6 @@ module mini_cloud_3_lognormal_mod
 
     Kh0 = 2.0_dp * sqrt((8.0_dp*pi*kb*T)/m_med) * r_med**2 * exp_fac_h_0
     Kh2 = 2.0_dp * sqrt((8.0_dp*pi*kb*T)/m_med) * r_med**2 * exp_fac_h_2
-
 
     !! Moran (2022) method using diffusive Knudsen number
     Knd0 = (2.0_dp*sqrt(2.0_dp)/pi) * Kl0/Kh0
@@ -675,34 +667,39 @@ module mini_cloud_3_lognormal_mod
   end subroutine calc_coag
 
   !! Particle-particle gravitational coalesence
-  subroutine calc_coal(r_med, r_n, r_c, vf, lnsig2, Kn_n, Kn_m, f_coal0, f_coal2)
+  subroutine calc_coal(r_med, lnsig2, Kn, vf, f_coal0, f_coal2)
     implicit none
 
-    real(dp) :: e72
-
-    real(dp), intent(in) :: r_med, r_n, r_c, lnsig2, Kn_n, Kn_m
+    real(dp), intent(in) :: r_med, lnsig2, Kn
     real(dp), dimension(2), intent(in) :: vf
 
     real(dp), intent(out) :: f_coal0, f_coal2
 
-    real(dp) :: d_vf0, d_vf2, Stk, E_n, E_m, exp_fac_0, exp_fac_2
-    real(dp), parameter :: eps = 0.5_dp
+    integer :: i
+    real(dp) :: e72
+    real(dp) :: d_vf0, d_vf2, Kn_n, Kn_m, E_n, E_m, exp_fac_0, exp_fac_2
+    real(dp), dimension(0:6) :: M0, M2
+
+    !! Number and mass weighted moments, M(p) = <(r/r_med)^p>
+    e72 = exp(lnsig2/72.0_dp)
+    do i = 0, 6
+      M0(i) = e72**(4*i**2)
+      M2(i) = e72**(4*i**2 + 24*i)
+    end do
 
     !! Estimate differential velocity
-    d_vf0 = eps * vf(1)
-    d_vf2 = eps * vf(2)
+    d_vf0 = dv_width(M0, r_med, Kn, rho_d, lnsig2)
+    d_vf2 = dv_width(M2, r_med, Kn, rho_d, lnsig2)
 
     !! Calculate E
-    Stk = (vf(1) * d_vf0)/(grav * r_n)
-    E_n = coal_eff(Kn_n, Stk)
+    Kn_n = Kn_coll(M0, Kn)
+    E_n = coal_eff_coll(Kn_n, vf(1), rho_d)
 
-    Stk = (vf(2) * d_vf2)/(grav * r_c)
-    E_m = coal_eff(Kn_m, Stk)
+    Kn_m = Kn_coll(M2, Kn)
+    E_m = coal_eff_coll(Kn_m, vf(2), rho_d)
 
-    e72 = exp(lnsig2/72.0_dp)
     exp_fac_0 = (e72**16 + e72**8)
     exp_fac_2 = (e72**64 + e72**56)
-
 
     !! Coalesence flux (Zeroth moment) [cm3 s-1]
     f_coal0 = -0.5_dp * 2.0_dp * pi * r_med**2 * d_vf0 * E_n * exp_fac_0
@@ -710,6 +707,71 @@ module mini_cloud_3_lognormal_mod
     f_coal2 = 2.0_dp * pi * r_med**2 * d_vf2 * E_m * exp_fac_2
 
   end subroutine calc_coal
+
+  !! Mean settling velocity difference, area weighted (after Seifert & Beheng 2006)
+  real(dp) function dv_width(M, r, Kn, rho_d, lnsig2) result(dv)
+    !! M(p) = <(r_p/r)^p>, Kn = Knudsen number at r
+    implicit none
+    real(dp), dimension(0:6), intent(in) :: M
+    real(dp), intent(in) :: r, Kn, rho_d, lnsig2
+    real(dp) :: St, Rey, AK, d_rho, x, c_R, s, h
+    real(dp), dimension(2) :: a
+
+    !! Stokes velocity
+    d_rho = max(rho_d - rho, 0.0_dp)
+    St = (2.0_dp * grav * r**2 * d_rho)/(9.0_dp * eta)
+
+    !! Drag factor and its slope at the collision weighted radius
+    x = M(4)/M(3)
+    c_R = ((0.45_dp*grav*(r*x)**3*rho*d_rho)/(54.0_dp*eta**2))**(0.4_dp)
+    Rey = 1.0_dp + c_R
+    s = 1.5_dp*c_R/Rey
+    Rey = 1.0_dp/(Rey*sqrt(sqrt(Rey)))
+
+    !! v = St*Rey*(a(2)*(r_p/r)^2 + a(1)*(r_p/r)) + constant
+    AK = slip_A(Kn*M(5)/M(6))*Kn
+    a(2) = 1.0_dp - s
+    a(1) = s*x + a(2)*AK
+
+    !! Mean of |v1 - v2| for a lognormal distribution
+    h = sqrt(lnsig2)/6.0_dp
+    dv = a(2)*(M(4)*erf(4.0_dp*h) + 2.0_dp*M(3)*M(1)*erf(2.0_dp*h)) &
+      & + a(1)*(M(3)*erf(3.0_dp*h) + M(2)*M(1)*erf(h))
+    dv = St * Rey * max(dv, 0.0_dp)/(M(2) + M(1)**2)
+
+  end function dv_width
+
+  !! Collision weighted Knudsen number, <Kn r^2 v>/<r^2 v>
+  real(dp) function Kn_coll(M, Kn) result(Kn_w)
+    !! M(p) = <(r_p/r)^p>, Kn = Knudsen number at r
+    implicit none
+    real(dp), dimension(0:6), intent(in) :: M
+    real(dp), intent(in) :: Kn
+    real(dp) :: AK
+
+    AK = slip_A(Kn*M(5)/M(6))*Kn
+    Kn_w = Kn*(M(3) + AK*M(2))/(M(4) + AK*M(3))
+
+  end function Kn_coll
+
+  !! Collision efficiency at the collision weighted Knudsen number
+  real(dp) function coal_eff_coll(Kn, vf, rho_d) result(E)
+    !! vf = mean settling velocity of the collected particles
+    implicit none
+    real(dp), intent(in) :: Kn, vf, rho_d
+    real(dp) :: r, v_l, v_s, Rey, d_rho
+
+    !! Settling velocity of the collector
+    r = mfp/Kn
+    d_rho = max(rho_d - rho, 0.0_dp)
+    Rey = 1.0_dp + ((0.45_dp*grav*r**3*rho*d_rho)/(54.0_dp*eta**2))**(0.4_dp)
+    v_l = (2.0_dp*grav*r**2*d_rho)/(9.0_dp*eta) * (1.0_dp + slip_A(Kn)*Kn)/(Rey*sqrt(sqrt(Rey)))
+
+    !! Collected particles
+    v_s = min(vf, 0.5_dp*v_l)
+    E = coal_eff(Kn, v_s*(v_l - v_s)/(grav*r), 2.0_dp*r*v_l*rho/eta)
+
+  end function coal_eff_coll
 
   !! Vapour pressure for each species
   real(dp) function p_vap_sp(sp, T)
@@ -788,13 +850,13 @@ module mini_cloud_3_lognormal_mod
     case('SiO2','SiO2_amorph')
       ! GGChem 5 polynomial NIST fit
       p_vap_sp = exp(-7.28086e4_dp/T + 3.65312e1_dp - 2.56109e-4_dp*T &
-        & - 5.24980e-7_dp*T**2 + 1.53343E-10_dp*T**3) 
+        & - 5.24980e-7_dp*T**2 + 1.53343E-10_dp*T**3)
     case('SiO')
       ! Gail et al. (2013)
       p_vap_sp = exp(-49520.0_dp/T + 32.52_dp)
     case('Cr')
       ! GGChem 5 polynomial NIST fit
-      p_vap_sp = exp(-4.78455e+4_dp/T + 3.22423e1_dp - 5.28710e-4_dp*T & 
+      p_vap_sp = exp(-4.78455e+4_dp/T + 3.22423e1_dp - 5.28710e-4_dp*T &
         &  - 6.17347e-8_dp*T**2 + 2.88469e-12_dp*T**3)
      case('MnS')
       ! Morley et al. (2012)
@@ -807,7 +869,7 @@ module mini_cloud_3_lognormal_mod
       p_vap_sp = exp(-4.75507888e4_dp/T + 3.66993865e1_dp - 2.49490016e-3_dp*T &
         &  + 7.29116854e-7_dp*T**2 - 1.12734453e-10_dp*T**3)
       ! Morley et al. (2012)
-      !p_vap = 10.0_dp**(12.812_dp - 15873.0_dp/T - met) * bar        
+      !p_vap = 10.0_dp**(12.812_dp - 15873.0_dp/T - met) * bar
     case('KCl')
       ! GGChem 5 polynomial NIST fit
       p_vap_sp = exp(-2.69250e4_dp/T + 3.39574e+1_dp - 2.04903e-3_dp*T &
@@ -831,7 +893,7 @@ module mini_cloud_3_lognormal_mod
         p_vap_sp = exp(20.0_dp - 11800.0_dp/T) * bar
       else
         p_vap_sp = exp(9.6_dp - 7510.0_dp/T) * bar
-      end if        
+      end if
     case('NH4Cl')
       ! Unknown - I think I fit this?
       p_vap_sp = 10.0_dp**(7.0220_dp - 4302.0_dp/T) * bar
@@ -851,7 +913,7 @@ module mini_cloud_3_lognormal_mod
       !else if (T < 273.16_dp) then
       !  p_vap = 6111.5_dp * exp((23.036_dp * TC - TC**2/333.7_dp)/(TC + 279.82_dp))
       !else
-      !  p_vap = 6112.1_dp * exp((18.729_dp * TC - TC**2/227.3_dp)/(TC + 257.87_dp)) 
+      !  p_vap = 6112.1_dp * exp((18.729_dp * TC - TC**2/227.3_dp)/(TC + 257.87_dp))
       !end if
       ! Murphy & Koop (2005) saturation vapour pressure over ice/liquid.
       ! Expressions return Pa; convert to dyne cm-2 with pa.
@@ -896,7 +958,7 @@ module mini_cloud_3_lognormal_mod
       p_vap_sp = exp(12.98_dp - 2.707e3_dp/T) * bar
     case('H2SO4')
       ! GGChem 5 polynomial NIST fit
-      p_vap_sp = exp(-1.01294e4_dp/T + 3.55465e1_dp - 8.34848e-3_dp*T)      
+      p_vap_sp = exp(-1.01294e4_dp/T + 3.55465e1_dp - 8.34848e-3_dp*T)
     case('CO')
       ! Frey & Schmitt (2009)
       if (T < 61.55_dp) then
@@ -913,7 +975,7 @@ module mini_cloud_3_lognormal_mod
         p_vap_sp = exp(1.476e1_dp - 2.571e3_dp/T - 7.781e4_dp/T**2 + 4.325e6_dp/T**3 - 1.207e8_dp/T**4 + 1.350e9_dp/T**5) * bar
       else
         p_vap_sp = exp(1.861e1_dp - 4.154e3_dp/T + 1.041e5_dp/T**2) * bar
-      end if      
+      end if
       ! Yaws
       !p_vap = 10.0_dp**(35.0187e0_dp - 1.5119e3_dp/T - 1.1335e1_dp*log10(T) &
       !  & + 9.3383e-3_dp*T + 7.7626e-10_dp*T**2) * mmHg
@@ -952,7 +1014,7 @@ module mini_cloud_3_lognormal_mod
       sig = 1800.0_dp
     case('CaTiO3')
       ! Kozasa et al. (1987)
-      sig = 494.0_dp      
+      sig = 494.0_dp
     case('TiO2')
       ! Sindel et al. (2022)
       sig = 589.79_dp - 0.0708_dp * T
@@ -990,7 +1052,7 @@ module mini_cloud_3_lognormal_mod
       sig = 1170_dp - 0.636_dp*T
     case('Cr')
       ! http://www.kayelaby.npl.co.uk/general_physics/2_2/2_2_5.html
-      sig = 1642.0_dp - 0.20_dp * (TC - 1860.0_dp)      
+      sig = 1642.0_dp - 0.20_dp * (TC - 1860.0_dp)
     case('MnS')
       sig = 2326.0_dp
     case('Na2S')
@@ -1045,7 +1107,7 @@ module mini_cloud_3_lognormal_mod
     real(dp), intent(in) :: T
 
     real(dp), intent(out) :: eta_out
-    
+
     integer :: i, j
     real(dp) :: bot, Eij, part
     real(dp), dimension(n_bg) :: y
@@ -1099,7 +1161,7 @@ module mini_cloud_3_lognormal_mod
       case('N2')
         d_g(i) = d_N2
         LJ_g(i) = LJ_N2
-        molg_g(i) = molg_N2 
+        molg_g(i) = molg_N2
       case('HCN')
         d_g(i) = d_HCN
         LJ_g(i) = LJ_HCN
@@ -1116,7 +1178,7 @@ module mini_cloud_3_lognormal_mod
     end do
 
     !! Davidson (1993) mixing rule
-    
+
     !! First calculate each species eta
     do i = 1, n_bg
       eta_g(i) = (5.0_dp/16.0_dp) * (sqrt(pi*(molg_g(i)*amu)*kb*T)/(pi*d_g(i)**2)) &

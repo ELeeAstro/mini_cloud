@@ -33,7 +33,6 @@ module mini_cloud_opac_mie_sat_rel_mod
   integer, parameter :: n_quad = 8
 
   !! Number of trapezoidal points for the lognormal distribution (dist == 1)
-  !! Mie efficiencies oscillate with size, so a dense uniform grid is used
   integer, parameter :: n_trapz = 100
 
   !! Size distribution integrated Mie shape factors for species j and wavelength l
@@ -53,10 +52,8 @@ module mini_cloud_opac_mie_sat_rel_mod
 
 contains
 
-  !! Precompute and cache the distribution-integrated Mie shape factors for
-  !! each condensate species. Must be called once (per thread) before
-  !! opac_mie_sat_rel, and again if r_med, sigma, dist, or the wavelength
-  !! grid change.
+  !! Calculate the size distribution integrated Mie shape factors of each species
+  !! Call before opac_mie_sat_rel, and again if r_med, sigma, dist or wl change
   subroutine init_opac_mie_sat_rel(n_dust, sp, n_wl, wl, r_med, sigma, dist)
     implicit none
 

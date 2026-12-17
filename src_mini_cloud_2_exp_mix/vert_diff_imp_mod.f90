@@ -5,7 +5,7 @@ module vert_diff_imp_mod
   integer, parameter :: dp = REAL64
 
   ! -------- Numerics / constants --------
-  real(dp), parameter :: qmin   = 1.0e-99_dp
+  real(dp), parameter :: qmin   = 1.0e-37_dp
   real(dp), parameter :: eps    = 1.0e-300_dp
   real(dp), parameter :: R_gas  = 8.31446261815324e7_dp   ! erg/mol/K
 
@@ -155,7 +155,6 @@ contains
     ! !$omp end parallel do
   end subroutine vert_diff_imp
 
-
   !==========================
   ! Tridiagonal factor & solve
   !==========================
@@ -190,7 +189,6 @@ contains
     real(dp), intent(in)  :: a(:), bp(:), cp(:), d(:)
     real(dp), intent(out) :: x(:)
     integer :: n, i
-    real(dp) :: y
 
     n = size(bp)
     ! Forward substitution into x(:) to save a temp
@@ -203,7 +201,6 @@ contains
       x(i) = x(i) - cp(i) * x(i+1)
     end do
   end subroutine tridiag_solve_fact
-
 
   pure elemental real(dp) function harm_mean(a, b) result(hm)
     real(dp), intent(in) :: a, b

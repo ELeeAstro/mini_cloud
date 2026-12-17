@@ -15,8 +15,8 @@ module mini_cloud_vf_num_mod
   real(dp), parameter :: v_floor = 1.0e-30_dp
   real(dp), parameter :: tiny_pos = 1.0e-300_dp
   real(dp), parameter :: N_c_min = 1.0e-20_dp
-  real(dp), parameter :: rho_c_min = 1.0e-40_dp
-  real(dp), parameter :: q_active = 2.0e-30_dp   ! Minimum q_1 for clouds
+  real(dp), parameter :: rho_c_min = 1.0e-47_dp
+  real(dp), parameter :: q_active = 2.0e-37_dp   ! Minimum q_1 for clouds
 
   !! Gauss-Legendre nodes and weights
   integer, parameter :: nq = 20

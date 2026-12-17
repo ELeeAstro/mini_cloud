@@ -8,7 +8,7 @@ module mini_cloud_vf_sat_rel_mod
   real(dp), parameter :: kb = 1.380649e-16_dp
   real(dp), parameter :: R_gas = 8.31446261815324e7_dp
   real(dp), parameter :: amu = 1.66053906892e-24_dp
-  
+
   real(dp), parameter :: r_seed = 1e-7_dp
 
   !! Diameter, LJ potential and molecular weight for background gases
@@ -174,9 +174,7 @@ module mini_cloud_vf_sat_rel_mod
 
     call tridiag_eigen(n, d, e, z)
 
-    !! Zeroth moment of exp(-x**2) is sqrt(pi); unlike gauss_laguerre_nodes
-    !! this constant is included here since it is not always the case that
-    !! callers only need a ratio of weighted sums.
+    !! Zeroth moment of exp(-x^2) is sqrt(pi)
     x(:) = d(:)
     w(:) = z(1,:)**2 * sqrt(pi)
 
@@ -212,8 +210,7 @@ module mini_cloud_vf_sat_rel_mod
 
     call tridiag_eigen(n, d, e, z)
 
-    !! Nodes are the (ascending, pre-sorted) eigenvalues; weights are
-    !! proportional to the squared first component of each eigenvector.
+    !! Nodes = eigenvalues, weights = squared first component of each eigenvector
     x(:) = d(:)
     w(:) = z(1,:)**2
 
@@ -371,7 +368,7 @@ module mini_cloud_vf_sat_rel_mod
     real(dp), intent(in) :: T
 
     real(dp), intent(out) :: eta_out
-    
+
     integer :: i, j
     real(dp) :: bot, Eij, part
     real(dp), dimension(n_bg) :: d_g, LJ_g, molg_g, eta_g
@@ -423,7 +420,7 @@ module mini_cloud_vf_sat_rel_mod
       case('N2')
         d_g(i) = d_N2
         LJ_g(i) = LJ_N2
-        molg_g(i) = molg_N2 
+        molg_g(i) = molg_N2
       case('HCN')
         d_g(i) = d_HCN
         LJ_g(i) = LJ_HCN
@@ -440,7 +437,7 @@ module mini_cloud_vf_sat_rel_mod
     end do
 
     !! Davidson (1993) mixing rule
-    
+
     !! First calculate each species eta
     do i = 1, n_bg
       eta_g(i) = (5.0_dp/16.0_dp) * (sqrt(pi*(molg_g(i)*amu)*kb*T)/(pi*d_g(i)**2)) &
@@ -520,6 +517,5 @@ module mini_cloud_vf_sat_rel_mod
           + inv2*inv2*inv2*inv/42.0_dp &
           - inv2*inv2*inv2*inv2*inv/30.0_dp
   end function trigamma_pos
-
 
 end module mini_cloud_vf_sat_rel_mod

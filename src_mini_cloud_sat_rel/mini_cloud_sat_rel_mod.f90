@@ -16,11 +16,10 @@ module mini_cloud_sat_rel_mod
   real(dp), parameter :: amu = 1.66053906892e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
   real(dp), parameter :: R = 8.31446261815324e7_dp
 
-
   public :: mini_cloud_sat_rel, mini_cloud_sat_rel_nh4sh, dqdt, dqdt_nh4sh, latent_heat_sp
   private :: p_vap_sp
 
-contains 
+contains
 
   subroutine mini_cloud_sat_rel(i, t_step, mol_w_sp, mol_w_v, sp, rho_d, &
     & T_in, P_in, rho_in, met, tau_cond, q_v, q_c)
@@ -30,7 +29,7 @@ contains
     character(len=20), intent(in) :: sp
     real(dp), intent(in) :: t_step
     real(dp), intent(in) :: mol_w_sp, mol_w_v, rho_d, T_in, P_in, rho_in, met, tau_cond
-    
+
     real(dp), intent(inout) :: q_v, q_c
 
     real(dp) :: t_now
@@ -93,8 +92,8 @@ contains
     iwork(:) = 0
 
     !! initial conditions - convert to VMR from MMR
-    y(1) = max(q_v,1e-30_dp)
-    y(2) = max(q_c,1e-30_dp)
+    y(1) = max(q_v,1e-37_dp)
+    y(2) = max(q_c,1e-37_dp)
 
     call dopri5(n,dqdt,t_now,y,t_step, &
       &         rtol,atol,itol, &
@@ -102,8 +101,8 @@ contains
       &         work,lwork,iwork,liwork,rpar,ipar,idid)
 
     !! Final results, convert back to MMR
-    q_v = max(y(1),1e-30_dp)
-    q_c = max(y(2),1e-30_dp)
+    q_v = max(y(1),1e-37_dp)
+    q_c = max(y(2),1e-37_dp)
 
     if (idid /= 1) then
       print*, 'error in dopri5: ', idid
@@ -111,11 +110,8 @@ contains
 
   end subroutine mini_cloud_sat_rel
 
-  !! Saturation-adjustment integrator for the reversible reaction
-  !! NH4SH(s) <-> NH3(g) + H2S(g), with Kp = P_NH3 * P_H2S in bar^2.
-  !! NH4SH does not have its own vapour pressure - its condensation is
-  !! governed by the joint NH3/H2S equilibrium constant, so it cannot be
-  !! handled by the single-vapour mini_cloud_sat_rel routine above.
+  !! Saturation relaxation for NH4SH
+  !! NH4SH(s) <-> NH3(g) + H2S(g), Kp = P_NH3 * P_H2S [bar^2]
   subroutine mini_cloud_sat_rel_nh4sh(t_step, T_in, P_in, mu_in, tau_cond, &
     & mol_w_nh3, mol_w_h2s, mol_w_nh4sh, q_nh3, q_h2s, q_nh4sh)
     implicit none
@@ -143,7 +139,7 @@ contains
     Tl = T_in
     P_bar = (P_in * 10.0_dp)/bar ! Pa -> dyne cm-2 -> bar
 
-    !! NH4SH(s) <-> NH3(g) + H2S(g), with Kp = P_NH3 * P_H2S in bar^2.
+    !! NH4SH(s) <-> NH3(g) + H2S(g), Kp = P_NH3 * P_H2S [bar^2]
     Kp = exp(34.137_dp - 10834.0_dp/Tl)
     tau_eff = max(tau_cond, 1.0e-30_dp)
 
@@ -159,18 +155,18 @@ contains
     work(:) = 0.0_dp
     iwork(:) = 0
 
-    y(1) = max(q_nh3, 1.0e-30_dp) * mu_in/mol_w_nh3
-    y(2) = max(q_h2s, 1.0e-30_dp) * mu_in/mol_w_h2s
-    y(3) = max(q_nh4sh, 1.0e-30_dp) * mu_in/mol_w_nh4sh
+    y(1) = max(q_nh3, 1.0e-37_dp) * mu_in/mol_w_nh3
+    y(2) = max(q_h2s, 1.0e-37_dp) * mu_in/mol_w_h2s
+    y(3) = max(q_nh4sh, 1.0e-37_dp) * mu_in/mol_w_nh4sh
 
     call dopri5(n,dqdt_nh4sh,t_now,y,t_step, &
       &         rtol,atol,itol, &
       &         solout,iout, &
       &         work,lwork,iwork,liwork,rpar,ipar,idid)
 
-    q_nh3 = max(y(1) * mol_w_nh3/mu_in, 1.0e-30_dp)
-    q_h2s = max(y(2) * mol_w_h2s/mu_in, 1.0e-30_dp)
-    q_nh4sh = max(y(3) * mol_w_nh4sh/mu_in, 1.0e-30_dp)
+    q_nh3 = max(y(1) * mol_w_nh3/mu_in, 1.0e-37_dp)
+    q_h2s = max(y(2) * mol_w_h2s/mu_in, 1.0e-37_dp)
+    q_nh4sh = max(y(3) * mol_w_nh4sh/mu_in, 1.0e-37_dp)
 
     if (idid /= 1) then
       print*, 'error in dopri5 NH4SH: ', idid
@@ -185,7 +181,7 @@ contains
     integer, intent(in) :: n
     integer, intent(in) :: ipar
 
-    real(dp), intent(in) :: x 
+    real(dp), intent(in) :: x
     real(dp), dimension(n), intent(inout) :: y
     real(dp), dimension(3), intent(in) :: rpar
 
@@ -199,8 +195,8 @@ contains
     !! rpar(2) = tau_cond
     !! rpar(3) = v2c
 
-    q_v = max(y(1),1e-30_dp)
-    q_c = max(y(2),1e-30_dp)
+    q_v = max(y(1),1e-37_dp)
+    q_c = max(y(2),1e-37_dp)
     q_s = rpar(1)
     tau_cond = rpar(2)
     v2c = rpar(3)
@@ -211,7 +207,7 @@ contains
     else if (q_v > q_s) then
       !! Vapour is supersaturated - adjust vapour by condensing from q_v
       f(1) = -(q_v - q_s)/tau_cond
-    else 
+    else
       !! Do nothing as q_v = q_s
       f(1) = 0.0_dp
     end if
@@ -243,8 +239,8 @@ contains
     !! rpar(1) = Kp/P_bar^2
     !! rpar(2) = tau_cond
 
-    vmr_nh3 = max(y(1), 1.0e-30_dp)
-    vmr_h2s = max(y(2), 1.0e-30_dp)
+    vmr_nh3 = max(y(1), 1.0e-37_dp)
+    vmr_h2s = max(y(2), 1.0e-37_dp)
     vmr_nh4sh = max(y(3), 0.0_dp)
     product_eq = rpar(1)
     tau_cond = rpar(2)
@@ -339,13 +335,13 @@ contains
     case('SiO2','SiO2_amorph')
       ! GGChem 5 polynomial NIST fit
       p_vap = exp(-7.28086e4_dp/T + 3.65312e1_dp - 2.56109e-4_dp*T &
-        & - 5.24980e-7_dp*T**2 + 1.53343E-10_dp*T**3) 
+        & - 5.24980e-7_dp*T**2 + 1.53343E-10_dp*T**3)
     case('SiO')
       ! Gail et al. (2013)
       p_vap = exp(-49520.0_dp/T + 32.52_dp)
     case('Cr')
       ! GGChem 5 polynomial NIST fit
-      p_vap = exp(-4.78455e+4_dp/T + 3.22423e1_dp - 5.28710e-4_dp*T & 
+      p_vap = exp(-4.78455e+4_dp/T + 3.22423e1_dp - 5.28710e-4_dp*T &
         &  - 6.17347e-8_dp*T**2 + 2.88469e-12_dp*T**3)
      case('MnS')
       ! Morley et al. (2012)
@@ -358,7 +354,7 @@ contains
       p_vap = exp(-4.75507888e4_dp/T + 3.66993865e1_dp - 2.49490016e-3_dp*T &
         &  + 7.29116854e-7_dp*T**2 - 1.12734453e-10_dp*T**3)
       ! Morley et al. (2012)
-      !p_vap = 10.0_dp**(12.812_dp - 15873.0_dp/T - met) * bar        
+      !p_vap = 10.0_dp**(12.812_dp - 15873.0_dp/T - met) * bar
     case('KCl')
       ! GGChem 5 polynomial NIST fit
       p_vap = exp(-2.69250e4_dp/T + 3.39574e+1_dp - 2.04903e-3_dp*T &
@@ -382,7 +378,7 @@ contains
         p_vap = exp(20.0_dp - 11800.0_dp/T) * bar
       else
         p_vap = exp(9.6_dp - 7510.0_dp/T) * bar
-      end if        
+      end if
     case('NH4Cl')
       ! Unknown - I think I fit this?
       p_vap = 10.0_dp**(7.0220_dp - 4302.0_dp/T) * bar
@@ -402,7 +398,7 @@ contains
       !else if (T < 273.16_dp) then
       !  p_vap = 6111.5_dp * exp((23.036_dp * TC - TC**2/333.7_dp)/(TC + 279.82_dp))
       !else
-      !  p_vap = 6112.1_dp * exp((18.729_dp * TC - TC**2/227.3_dp)/(TC + 257.87_dp)) 
+      !  p_vap = 6112.1_dp * exp((18.729_dp * TC - TC**2/227.3_dp)/(TC + 257.87_dp))
       !end if
       ! Murphy & Koop (2005) saturation vapour pressure over ice/liquid.
       ! Expressions return Pa; convert to dyne cm-2 with pa.
@@ -448,7 +444,7 @@ contains
       p_vap = exp(12.98_dp - 2.707e3_dp/T) * bar
     case('H2SO4')
       ! GGChem 5 polynomial NIST fit
-      p_vap = exp(-1.01294e4_dp/T + 3.55465e1_dp - 8.34848e-3_dp*T)      
+      p_vap = exp(-1.01294e4_dp/T + 3.55465e1_dp - 8.34848e-3_dp*T)
     case('CO')
       ! Frey & Schmitt (2009)
       if (T < 61.55_dp) then
@@ -465,7 +461,7 @@ contains
         p_vap = exp(1.476e1_dp - 2.571e3_dp/T - 7.781e4_dp/T**2 + 4.325e6_dp/T**3 - 1.207e8_dp/T**4 + 1.350e9_dp/T**5) * bar
       else
         p_vap = exp(1.861e1_dp - 4.154e3_dp/T + 1.041e5_dp/T**2) * bar
-      end if      
+      end if
       ! Yaws
       !p_vap = 10.0_dp**(35.0187e0_dp - 1.5119e3_dp/T - 1.1335e1_dp*log10(T) &
       !  & + 9.3383e-3_dp*T + 7.7626e-10_dp*T**2) * mmHg
