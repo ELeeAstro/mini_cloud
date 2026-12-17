@@ -28,9 +28,11 @@ species = {
   'KCl': (74.551, 74.551, 'KCl'),
   'ZnS': (97.445, 65.38, 'ZnS'),
   'TiO2': (79.866, 79.866, r'TiO$_2$'),
+  'CaTiO3': (135.943, 79.866, r'CaTiO$_3$'),
   'Al2O3': (101.961, 26.982, r'Al$_2$O$_3$'),
   'Fe': (55.845, 55.845, 'Fe'),
   'Mg2SiO4': (140.693, 24.305, r'Mg$_2$SiO$_4$'),
+  'MgSiO3': (100.389, 24.305, r'MgSiO$_3$'),
 }
 
 
@@ -46,12 +48,16 @@ def p_vap(sp, T, p):
     return np.exp(-4.75507888e4/T + 3.66993865e1 - 2.49490016e-3*T + 7.29116854e-7*T**2 - 1.12734453e-10*T**3)
   if sp == 'TiO2':
     return np.exp(-7.70443e4/T + 4.03144e1 - 2.59140e-3*T + 6.02422e-7*T**2 - 6.86899e-11*T**3)
+  if sp == 'CaTiO3':
+    return 10.0**(30.24 - 72160.0/T - np.log10(p/bar)) * bar
   if sp == 'Al2O3':
     return 10.0**(17.7 - 45892.6/T) * bar
   if sp == 'Fe':
     return 10.0**(7.23 - 20995.0/T) * bar
   if sp == 'Mg2SiO4':
     return 10.0**(14.88 - 32488.0/T - 0.2*np.log10(p/bar)) * bar
+  if sp == 'MgSiO3':
+    return 10.0**(13.43 - 28665.0/T) * bar
   return np.full(len(T), np.nan)
 
 

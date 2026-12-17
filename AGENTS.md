@@ -58,6 +58,7 @@ OMP_NUM_THREADS=8 ./mini_cloud_2_mono_mix
 | 1 (single schemes) | one layer with changing temperature |
 | 2 | Y dwarf column: KCl (single, sat_rel), KCl + ZnS (`_mix`) |
 | 3 (`_mix`, sat_rel) | L-T transition column: TiO2, Al2O3, Fe, Mg2SiO4 |
+| 4 (`_mix`, sat_rel) | as 3, with CaTiO3 and MgSiO3, shared Ti and Mg vapour, and SiO and Ca vapour |
 
 The saved `tracers_325.txt` files are example 2 with the `Gao_2018_400_325` profile, log g = 3.25 and `t_step` = 1000 s, edited by hand in `test_main.f90`.
 
@@ -67,7 +68,7 @@ cgs inside the modules, SI at the interface for T, p, gravity and cp.
 
 | Tracer | Definition | Units |
 |---|---|---|
-| `q_v` | mass of key vapour / mass of gas | g g-1 |
+| `q_v` | mass of vapour / mass of gas, one per vapour | g g-1 |
 | `q_0` | N / n_gas | - |
 | `q_1` | condensed mass / mass of gas | g g-1 |
 | `q_2` | Z / gas mass density (three-moment schemes) | g |
@@ -88,7 +89,9 @@ r_c = (3*m_c/(4*pi*rho_d))^(1/3)     radius of a particle of mass m_c
 | `sat`, `p_vap` | supersaturation ratio, saturation vapour pressure [dyne cm-2] |
 | `r_seed`, `m_seed` | seed particle, 1 nm radius |
 | `mol_w_sp`, `mol_w_v` | molecular weight of the condensate, of the key vapour |
-| `nu_key`, `v2c` | key vapour units per formula unit, vapour mass per condensed mass |
+| `nvap`, `sp_v`, `q_v0` | number, names and undepleted mass mixing ratios of the vapours in `q_v` |
+| `cld%n_v`, `cld%vap`, `cld%iv` | number, names and index in `q_v` of the vapours of a condensate, key vapour first |
+| `cld%nu`, `cld%v2c` | integer vapour units per formula unit, vapour mass per condensed mass, for each vapour |
 | `k_ext`, `alb`, `gg` | extinction opacity [cm2 per g of gas], single scattering albedo, asymmetry factor |
 
 Tracer order in `y`:
@@ -99,7 +102,7 @@ Tracer order in `y`:
 | three-moment | `q_0, q_1(:), q_2, q_v(:)` |
 | test programs, array `q` | `q_v(:), q_0, q_1(:), q_2` |
 
-**The order in `y` and in the test programs is different.** Check it before using an index.
+**The order in `y` and in the test programs is different.** Check it before using an index. In `_mix`, `q_1` has `nsp` values and `q_v` has `nvap`.
 
 ## 4. Theory
 
@@ -129,7 +132,9 @@ J_evap, K_coag and K_coal are negative. `<>` is a number weighted mean, `<>_m` a
 
 | Process | Formula | Routine |
 |---|---|---|
-| Condensation | dm/dt = 4 pi r D (m0/nu_key) n_v (1 - 1/S) beta(x), beta from Fuchs & Sutugin (1971), x = diffusive / kinetic rate | `calc_cond`, `fuchs_sutugin` |
+| Condensation | dm/dt = 4 pi r D (m0/nu) n_v (1 - u) beta(x) for the scarcest vapour, u = 1/S for one vapour, beta from Fuchs & Sutugin (1971), x = diffusive / kinetic rate | `calc_cond`, `fuchs_sutugin` |
+| Several vapours | u is the surface to gas density ratio of the scarcest vapour, from S = 1 at the particle surface | `surf_ratio` |
+| Shared vapour | collisions times (1 - 1/S_j)/sum(1 - 1/S) over the growing condensates that use the vapour | `vapour_share`, `dqdt_mult` |
 | Evaporation | same, times the volume fraction in `_mix`, and reduced as the mantle runs out | `RHS_mom` |
 | Nucleation | modified classical theory (Gail et al. 2014, Lee et al. 2015a), N_f = 0 for TiO2 and 5 otherwise. SiO: Gail et al. (2013) | `calc_hom_nuc` |
 | Seed evaporation | 0.1 s once the mantle is gone and S < 1 | `calc_seed_evap` |
@@ -149,7 +154,12 @@ Details that are easy to break:
 ### Vapour and stoichiometry
 
 - The key vapour is the species that limits growth, e.g. Mg for Mg2SiO4 and Al for Al2O3. `q_v` is its mass, not the mass of the condensate.
-- `v2c = nu_key*mol_w_v/mol_w_sp`. Total key vapour per species, `q_v + v2c*q_1`, is conserved by the microphysics.
+- `v2c = nu*mol_w_v/mol_w_sp`. Total key vapour, `q_v + sum(v2c*q_1)` over its condensates, is conserved by the microphysics.
+- S = (p_key/p_vap) * prod((q_v/q_v0)^(nu/nu_key)) over the other vapours. The vapour pressure fits assume that these are undepleted.
+- The vapours of each condensate are set in `cloud_sp`, and in `vapour_sp` for sat_rel. Keep them the same. A vapour must have the same `mol_w_v` in every condensate.
+- `sp_v` and `q_v0` are optional. Without them each condensate has only its own key vapour, and two condensates with the same key vapour stop the run.
+- Vapours not in `sp_v` are taken as undepleted, except the key vapour, which must be there.
+- CaTiO3 has TiO2 as the key vapour, all Ti gas is taken as TiO2.
 - `_mix`: species 1 makes the seeds and is the only one that nucleates (TiO2, SiO, C, KCl or NaCl). All species share one particle population.
 - Single schemes: the host sets the module variables `rho_d` and `mol_w_sp` before the first call. They are shared between threads.
 - Single schemes assume the solid evaporates to the same molecule. For Al2O3 or the silicates use `_mix`.
@@ -179,8 +189,9 @@ Rules:
 4. **Conserve mass.** Before the floor is applied, negative condensate is taken back from the vapour. Keep this after the solver loop.
 5. **Keep `q_2` consistent with `q_0` and `q_1`.** Call `reproject_q2` after anything that changes one of them, including transport.
 6. **Thread safety.** Module variables that change per layer must be `threadprivate`. `xsetf` is called once, in a critical section. Compile every file with the same OpenMP flag.
-7. `opac_mie` reads the n,k tables on the first call only. Keep the species and wavelengths the same within a run.
-8. For single precision output, apply the 1e-37 minimum before writing, and convert back to double before multiplying tracers.
+7. The share uses 1 - 1/S, so it goes to zero smoothly when a condensate reaches saturation. The choice matters: with S - 1 the peak N is about 30% higher in the L-T column (2_exp_mix).
+8. `opac_mie` reads the n,k tables on the first call only. Keep the species and wavelengths the same within a run.
+9. For single precision output, apply the 1e-37 minimum before writing, and convert back to double before multiplying tracers.
 
 ## 6. Coding style
 
@@ -222,7 +233,7 @@ Identical files, check with `md5`:
 5. Update `README.md` and this file if an interface, process or limit changed.
 6. Commit only when asked. Do not push unless asked. Keep code and saved results in separate commits.
 
-To add a species, add it in each place: properties (`cloud_sp`), `p_vap_sp`, `l_heat_sp`, surface tension if it nucleates, the n,k table, and sat_rel if needed.
+To add a species, add it in each place: properties (`cloud_sp`), its vapours (`n_v`, `vap`, `nu`, `mol_w_v`), also in `vapour_sp` of sat_rel, `p_vap_sp`, `l_heat_sp`, surface tension if it nucleates, the n,k table, and sat_rel if needed.
 
 ### Tests
 
@@ -232,7 +243,7 @@ To add a species, add it in each place: properties (`cloud_sp`), `p_vap_sp`, `l_
 | Default test cases | no `incomplete integration`, no NaN |
 | Change meant to have no effect | byte-identical output. If not, compare both with `-ffp-contract=off` |
 | Single against `_mix`, KCl only | N within about 1e-6, with the same test setup |
-| `q_v + v2c*q_1` over a microphysics call | conserved to about 1e-10 of the deep value over 20000 steps |
+| `q_v + sum(v2c*q_1)` over a microphysics call | conserved to about 1e-10 of the deep value over 20000 steps |
 
 **Do not judge a change by the lowest few cloud layers.** The evaporation front at the cloud base has more than one solution for a time step of 100 s, and rounding can choose between them. N can change there by a factor of 2-3, or more, with no change in the physics. Compare the layers above and the column condensate, and report the base separately.
 
@@ -247,11 +258,11 @@ Tell the user if their question depends on one of these.
 | gamma | nu is found without the cut-off at m_seed, mean mass is 1.4-2.5 times off for very broad distributions |
 | lognormal, exp | lognormal has no cut-off at m_seed, exp has no loss of N by partial evaporation |
 | All 8 | no Kelvin effect, compact spheres only |
-| ZnS, FeS, FeO, MgO, SiO2 in `_mix` and sat_rel | the vapour pressure is for the molecule but the key vapour is the metal, so it is far too low (ZnS about 10^10) |
-| CaTiO3 | vapour pressure curve is for Ti, the code uses Ca |
+| ZnS, FeS, FeO, MgO, SiO2 in `_mix` and sat_rel | the vapour pressure is for the molecule but the key vapour is the metal, so it is far too low (ZnS about 10^10). With a shared vapour they take it from the other condensates, e.g. FeS from Fe |
+| MgSiO3 | hardly forms next to Mg2SiO4 (0.3% of its mass or less in example 4), as its vapour pressure curve is higher at cloud temperatures. Runs normally use one Mg silicate, so this is accepted |
 | Mg2SiO4, MgSiO3 | latent heat too low (about 25% and 50%), only affects `dTdt` |
 | TiO2 and KCl | all Ti is treated as TiO2 gas and all K as KCl gas, there is no gas phase chemistry |
-| Species with a common element | each has its own vapour, so TiO2 + CaTiO3 counts the element twice |
+| TiC | has its own Ti vapour, not shared with TiO2 and CaTiO3 |
 | Fe2O3, MgS, SiS | no vapour pressure, the `_mix` schemes stop |
 
 The treatment of K and Ti gas is an accepted approximation. The others are not decided: do not fix them as part of another change.

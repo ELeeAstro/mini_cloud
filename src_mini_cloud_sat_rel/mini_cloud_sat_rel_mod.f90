@@ -16,8 +16,26 @@ module mini_cloud_sat_rel_mod
   real(dp), parameter :: amu = 1.66053906892e-24_dp ! g mol-1 (note, has to be cgs g mol-1 !!!)
   real(dp), parameter :: R = 8.31446261815324e7_dp
 
-  public :: mini_cloud_sat_rel, mini_cloud_sat_rel_nh4sh, dqdt, dqdt_nh4sh, latent_heat_sp
-  private :: p_vap_sp
+  !! Maximum number of vapours per condensate
+  integer, parameter :: nv_max = 2
+
+  !! Condensate properties for mini_cloud_sat_rel_mult
+  type cond_sp
+    integer :: n_v
+    integer, dimension(nv_max) :: nu   ! Vapour units per formula unit
+    integer, dimension(nv_max) :: iv   ! Index in q_v
+    real(dp), dimension(nv_max) :: v2c, q_v0
+    real(dp) :: q_s                    ! Saturation mass mixing ratio of the key vapour
+  end type cond_sp
+
+  type(cond_sp), dimension(:), allocatable :: cs
+  integer :: ncond, nvap
+
+  !$omp threadprivate(cs, ncond, nvap)
+
+  public :: mini_cloud_sat_rel, mini_cloud_sat_rel_mult, mini_cloud_sat_rel_nh4sh, &
+    & dqdt, dqdt_mult, dqdt_nh4sh, latent_heat_sp
+  private :: p_vap_sp, vapour_sp, surf_ratio
 
 contains
 
@@ -109,6 +127,126 @@ contains
     end if
 
   end subroutine mini_cloud_sat_rel
+
+  !! Saturation relaxation for several condensates which can share vapours
+  subroutine mini_cloud_sat_rel_mult(i, t_step, n_in, mol_w_sp, sp, sp_v, q_v0, &
+    & T_in, P_in, rho_in, met, tau_cond, q_v, q_c)
+    implicit none
+
+    integer, intent(in) :: i, n_in
+    character(len=20), dimension(n_in), intent(in) :: sp
+    character(len=20), dimension(:), intent(in) :: sp_v   ! Name of each vapour in q_v
+    real(dp), dimension(:), intent(in) :: q_v0            ! Undepleted mass mixing ratio of each vapour
+    real(dp), dimension(n_in), intent(in) :: mol_w_sp
+    real(dp), intent(in) :: t_step, T_in, P_in, rho_in, met, tau_cond
+
+    real(dp), dimension(:), intent(inout) :: q_v          ! One per vapour
+    real(dp), dimension(n_in), intent(inout) :: q_c
+
+    integer :: j, k, l, n_v
+    character(len=20), dimension(nv_max) :: vap
+    integer, dimension(nv_max) :: nu
+    real(dp), dimension(nv_max) :: mol_w_v
+
+    real(dp) :: t_now
+
+    integer :: itol, iout, idid, n, lwork
+    real(dp) :: rtol, atol
+
+    integer, parameter :: liwork = 21
+    real(dp), dimension(8*(n_in+size(q_v)) + 21) :: work
+    integer, dimension(liwork) :: iwork
+
+    !! Work variables
+    real(dp) :: Tl, pl, p_vap
+    real(dp), dimension(n_in+size(q_v)) :: y
+    integer :: ipar
+    real(dp), dimension(1) :: rpar
+
+    ncond = n_in
+    nvap = size(q_v)
+    if ((size(sp_v) /= nvap) .or. (size(q_v0) /= nvap)) then
+      error stop 'mini_cloud_sat_rel_mult: q_v, sp_v and q_v0 must have the same size'
+    end if
+
+    !! Convert inputs to cgs units
+    Tl = T_in
+    pl = P_in * 10.0_dp ! Pa to dyne
+
+    allocate(cs(ncond))
+
+    do j = 1, ncond
+
+      !! Find the index of each vapour in q_v
+      call vapour_sp(sp(j), n_v, vap, nu, mol_w_v)
+      cs(j)%n_v = 0
+      do k = 1, n_v
+        do l = 1, nvap
+          if (sp_v(l) /= vap(k)) cycle
+          cs(j)%n_v = cs(j)%n_v + 1
+          cs(j)%iv(cs(j)%n_v) = l
+          cs(j)%nu(cs(j)%n_v) = nu(k)
+          cs(j)%q_v0(cs(j)%n_v) = q_v0(l)
+          !! Vapour mass per condensed mass
+          cs(j)%v2c(cs(j)%n_v) = real(nu(k),dp)*mol_w_v(k)/mol_w_sp(j)
+          exit
+        end do
+        if (cs(j)%n_v == 0) then
+          print*, 'mini_cloud_sat_rel_mult: key vapour missing in sp_v: ', trim(sp(j)), ' needs ', trim(vap(1))
+          error stop 'mini_cloud_sat_rel_mult: key vapour missing in sp_v'
+        end if
+      end do
+
+      !! Vapour pressure and saturation mass mixing ratio of the key vapour
+      p_vap = p_vap_sp(sp(j), Tl, pl, met)
+      cs(j)%q_s = max((p_vap/(R/mol_w_v(1) * Tl))/rho_in, 1.0e-300_dp)
+
+    end do
+
+    !! Start time integration
+    t_now = 0.0_dp
+
+    !! Parameters for dopri5 Runge-Kutta
+    n = nvap + ncond
+    lwork = 8*n + 21
+    itol = 0
+    rtol = 1e-3_dp
+    atol = 1e-30_dp
+    iout = 0
+
+    ipar = 0
+    rpar(1) = tau_cond
+
+    work(:) = 0.0_dp
+    iwork(:) = 0
+
+    !! initial conditions
+    y(1:nvap) = max(q_v(:),1e-37_dp)
+    y(nvap+1:n) = max(q_c(:),1e-37_dp)
+
+    call dopri5(n,dqdt_mult,t_now,y,t_step, &
+      &         rtol,atol,itol, &
+      &         solout,iout, &
+      &         work,lwork,iwork,liwork,rpar,ipar,idid)
+
+    !! Return over-evaporated condensate to the vapour
+    do j = 1, ncond
+      do k = 1, cs(j)%n_v
+        y(cs(j)%iv(k)) = y(cs(j)%iv(k)) + cs(j)%v2c(k)*min(y(nvap+j), 0.0_dp)
+      end do
+    end do
+
+    !! Final results
+    q_v(:) = max(y(1:nvap),1e-37_dp)
+    q_c(:) = max(y(nvap+1:n),1e-37_dp)
+
+    if (idid /= 1) then
+      print*, 'error in dopri5: ', idid, ' layer: ', i
+    end if
+
+    deallocate(cs)
+
+  end subroutine mini_cloud_sat_rel_mult
 
   !! Saturation relaxation for NH4SH
   !! NH4SH(s) <-> NH3(g) + H2S(g), Kp = P_NH3 * P_H2S [bar^2]
@@ -216,6 +354,291 @@ contains
     f(2) = -f(1)/v2c
 
   end subroutine dqdt
+
+  !! Calculate tracer fluxes for condensates which can share vapours
+  subroutine dqdt_mult(n,x,y,f,rpar,ipar)
+    implicit none
+
+    integer, intent(in) :: n
+    integer, intent(in) :: ipar
+
+    real(dp), intent(in) :: x
+    real(dp), dimension(n), intent(inout) :: y
+    real(dp), dimension(1), intent(in) :: rpar
+
+    real(dp), dimension(n), intent(out) :: f
+
+    integer :: i, j, k, nv
+    real(dp) :: tau_cond, dq, w_sum
+    real(dp), dimension(nvap) :: q_v
+    real(dp), dimension(ncond) :: q_c, sat, w_S
+    real(dp), dimension(nv_max) :: q_lim
+
+    !! y(1:nvap) = q_v
+    !! y(nvap+1:n) = q_c
+    !! rpar(1) = tau_cond
+
+    q_v(:) = max(y(1:nvap),1e-37_dp)
+    q_c(:) = max(y(nvap+1:n),1e-37_dp)
+    tau_cond = rpar(1)
+
+    !! Find supersaturation ratio
+    do j = 1, ncond
+      sat(j) = q_v(cs(j)%iv(1))/cs(j)%q_s
+      !! Reduction if the other vapours are depleted
+      do k = 2, cs(j)%n_v
+        sat(j) = sat(j) * (q_v(cs(j)%iv(k))/cs(j)%q_v0(k))**(real(cs(j)%nu(k),dp)/real(cs(j)%nu(1),dp))
+      end do
+    end do
+    w_S(:) = 1.0_dp - 1.0_dp/max(sat(:), 1.0_dp)
+
+    f(:) = 0.0_dp
+    do j = 1, ncond
+
+      nv = cs(j)%n_v
+
+      !! Condensate that each vapour can form
+      do k = 1, nv
+        q_lim(k) = q_v(cs(j)%iv(k))/cs(j)%v2c(k)
+        !! Growing condensates share each vapour, weighted by 1 - 1/S
+        if (sat(j) > 1.0_dp) then
+          w_sum = 0.0_dp
+          do i = 1, ncond
+            if (any(cs(i)%iv(1:cs(i)%n_v) == cs(j)%iv(k))) w_sum = w_sum + w_S(i)
+          end do
+          q_lim(k) = max(q_lim(k)*w_S(j)/w_sum, 1.0e-300_dp)
+        end if
+      end do
+
+      !! The scarcest vapour limits the change, evaporation is limited by the condensate
+      k = minloc(q_lim(1:nv), dim=1)
+      dq = q_lim(k) * (1.0_dp - surf_ratio(nv, cs(j)%nu(1:nv), q_lim(1:nv), k, sat(j)))
+      dq = max(dq, -q_c(j))/tau_cond
+
+      f(nvap+j) = dq
+      do k = 1, nv
+        f(cs(j)%iv(k)) = f(cs(j)%iv(k)) - cs(j)%v2c(k)*dq
+      end do
+
+    end do
+
+  end subroutine dqdt_mult
+
+  !! Ratio of surface to gas density for the limiting vapour kl, from S = 1 at the particle surface
+  pure function surf_ratio(n_v, nu, rate, kl, sat) result(u)
+    implicit none
+
+    integer, intent(in) :: n_v, kl
+    integer, dimension(n_v), intent(in) :: nu
+    real(dp), dimension(n_v), intent(in) :: rate
+    real(dp), intent(in) :: sat
+
+    real(dp) :: u
+
+    integer :: i, k
+    real(dp) :: x, dx, ex, g, dg, b, ln_ss
+    real(dp), dimension(n_v) :: w, a
+
+    if (n_v == 1) then
+      u = 1.0_dp/sat
+      return
+    end if
+
+    !! Exponents per key vapour, rates relative to the other vapours
+    w(:) = real(nu(:),dp)/real(nu(1),dp)
+    a(:) = rate(kl)/rate(:)
+    ln_ss = log(min(sat, 1.0e300_dp))
+
+    !! Newton iteration for x = log(u)
+    x = -ln_ss/sum(w(:)*a(:))
+    do i = 1, 100
+      ex = exp(min(x, 700.0_dp))
+      g = ln_ss + w(kl)*x
+      dg = w(kl)
+      do k = 1, n_v
+        if (k == kl) cycle
+        b = max(1.0_dp - a(k) + a(k)*ex, 1.0e-300_dp)
+        g = g + w(k)*log(b)
+        dg = dg + w(k)*a(k)*ex/b
+      end do
+      dx = g/dg
+      x = x - dx
+      if (abs(dx) < 1.0e-13_dp*max(1.0_dp, abs(x))) exit
+    end do
+
+    u = exp(min(x, 700.0_dp))
+
+  end function surf_ratio
+
+  !! Vapours needed by each condensate, the first is the key vapour
+  subroutine vapour_sp(sp, n_v, vap, nu, mol_w_v)
+    implicit none
+
+    character(len=20), intent(in) :: sp
+
+    integer, intent(out) :: n_v
+    character(len=20), dimension(nv_max), intent(out) :: vap
+    integer, dimension(nv_max), intent(out) :: nu
+    real(dp), dimension(nv_max), intent(out) :: mol_w_v
+
+    n_v = 1
+    vap(:) = ''
+    nu(:) = 1
+    mol_w_v(:) = 0.0_dp
+
+    select case(trim(sp))
+    case('C')
+      ! Key reaction: C -> C[s]
+      vap(1) = 'C'
+      mol_w_v(1) = 12.0107_dp
+    case('TiC')
+      ! Key reaction: 2 Ti + C2H2 -> 2 TiC[s] + H2
+      vap(1) = 'Ti'
+      mol_w_v(1) = 47.8670_dp
+    case('SiC')
+      ! Key reaction: Si2C -> SiC[s] + Si
+      vap(1) = 'Si2C'
+      mol_w_v(1) = 68.1817_dp
+    case('CaTiO3')
+      ! Key reaction: Ca + TiO + 2 H2O -> CaTiO3[s] + 2 H2
+      ! All Ti gas as TiO2
+      n_v = 2
+      vap(1:2) = (/'TiO2', 'Ca  '/)
+      nu(1:2) = (/1, 1/)
+      mol_w_v(1:2) = (/79.866_dp, 40.0780_dp/)
+    case('Al2O3')
+      ! Key reaction: 2 Al + 3 H2O -> Al2O3[s] + 3 H2
+      vap(1) = 'Al'
+      nu(1) = 2
+      mol_w_v(1) = 26.98153860_dp
+    case('TiO2')
+      ! Key reaction: TiO2 -> TiO2[s]
+      vap(1) = 'TiO2'
+      mol_w_v(1) = 79.866_dp
+    case('VO')
+      ! Key reaction: VO -> VO[s]
+      vap(1) = 'VO'
+      mol_w_v(1) = 66.94090_dp
+    case('Fe')
+      ! Key reaction: Fe -> Fe[s]
+      vap(1) = 'Fe'
+      mol_w_v(1) = 55.845_dp
+    case('FeO')
+      ! Key reaction: Fe + H2O -> FeO[s] + H2
+      vap(1) = 'Fe'
+      mol_w_v(1) = 55.845_dp
+    case('Fe2O3')
+      ! Key reaction: 2 Fe + 3 H2O -> Fe2O3[s] + 3 H2
+      vap(1) = 'Fe'
+      nu(1) = 2
+      mol_w_v(1) = 55.845_dp
+    case('FeS')
+      ! Key reaction: Fe + H2S -> FeS[s] + H2
+      vap(1) = 'Fe'
+      mol_w_v(1) = 55.845_dp
+    case('Mg2SiO4')
+      ! Key reaction: 2 Mg + SiO + 3 H2O -> Mg2SiO4[s] + 3 H2
+      n_v = 2
+      vap(1:2) = (/'Mg ', 'SiO'/)
+      nu(1:2) = (/2, 1/)
+      mol_w_v(1:2) = (/24.305_dp, 44.085_dp/)
+    case('MgSiO3','MgSiO3_amorph')
+      ! Key reaction: Mg + SiO + 2 H2O -> MgSiO3[s] + H2
+      n_v = 2
+      vap(1:2) = (/'Mg ', 'SiO'/)
+      nu(1:2) = (/1, 1/)
+      mol_w_v(1:2) = (/24.305_dp, 44.085_dp/)
+    case('MgO')
+      ! Key reaction: Mg + H2O -> MgO[s] + H2
+      vap(1) = 'Mg'
+      mol_w_v(1) = 24.305_dp
+    case('MgS')
+      ! Key reaction: Mg + H2S -> MgS[s] + H2
+      vap(1) = 'Mg'
+      mol_w_v(1) = 24.305_dp
+    case('SiO2')
+      ! Key reaction: SiO + H2O -> SiO2[s] + H2O
+      vap(1) = 'SiO'
+      mol_w_v(1) = 44.085_dp
+    case('SiO')
+      ! Key reaction: SiO -> SiO[s]
+      vap(1) = 'SiO'
+      mol_w_v(1) = 44.085_dp
+    case('SiS')
+      ! Key reaction: SiS -> SiS[s]
+      vap(1) = 'SiS'
+      mol_w_v(1) = 60.1505_dp
+    case('Cr')
+      ! Key reaction: Cr -> Cr[s]
+      vap(1) = 'Cr'
+      mol_w_v(1) = 51.996_dp
+    case('MnS')
+      ! Key reaction: Mn + H2S -> MnS[s] + H2
+      vap(1) = 'Mn'
+      mol_w_v(1) = 54.938045_dp
+    case('Na2S')
+      ! Key reaction: 2 Na + H2S -> Na2S[s] + H2
+      vap(1) = 'Na'
+      nu(1) = 2
+      mol_w_v(1) = 22.98976928_dp
+    case('ZnS')
+      ! Key reaction: Zn + H2S -> ZnS[s] + H2
+      vap(1) = 'Zn'
+      mol_w_v(1) = 65.38_dp
+    case('KCl')
+      ! Key reaction: KCl -> KCl[s]
+      vap(1) = 'KCl'
+      mol_w_v(1) = 74.551_dp
+    case('NaCl')
+      ! Key reaction: NaCl -> NaCl[s]
+      vap(1) = 'NaCl'
+      mol_w_v(1) = 58.443_dp
+    case('NH4Cl')
+      ! Key reaction: NH3 + HCl -> NH4C[s]
+      vap(1) = 'HCl'
+      mol_w_v(1) = 36.4609_dp
+    case('H2O')
+      ! Key reaction: H2O -> H2O[l/s]
+      vap(1) = 'H2O'
+      mol_w_v(1) = 18.015_dp
+    case('NH3')
+      ! Key reaction: NH3 -> NH3[s]
+      vap(1) = 'NH3'
+      mol_w_v(1) = 17.031_dp
+    case('CH4')
+      ! Key reaction: CH4 -> CH4[s]
+      vap(1) = 'CH4'
+      mol_w_v(1) = 16.043_dp
+    case('CO')
+      ! Key reaction: CO -> CO[s]
+      vap(1) = 'CO'
+      mol_w_v(1) = 28.0101_dp
+    case('CO2')
+      ! Key reaction: CO2 -> CO2[s]
+      vap(1) = 'CO2'
+      mol_w_v(1) = 44.0095_dp
+    case('H2SO4')
+      ! Key reaction: SO3 + H2O -> H2SO4[l]
+      vap(1) = 'SO3'
+      mol_w_v(1) = 80.0632_dp
+    case('NH4SH')
+      ! Key reaction: NH3 + H2S -> NH4SH[s]
+      vap(1) = 'H2S'
+      mol_w_v(1) = 34.08_dp
+    case('H2S')
+      ! Key reaction: H2S -> H2S[s]
+      vap(1) = 'H2S'
+      mol_w_v(1) = 34.08_dp
+    case('O2')
+      ! Key reaction: O2 -> (beta)O2[s]
+      vap(1) = 'O2'
+      mol_w_v(1) = 31.9988_dp
+    case default
+      print*, 'mini_cloud_sat_rel: no vapours given for ', trim(sp)
+      error stop 'mini_cloud_sat_rel: no vapours given for this species'
+    end select
+
+  end subroutine vapour_sp
 
   !! Calculate NH4SH saturation-adjustment tracer fluxes in VMR units.
   subroutine dqdt_nh4sh(n,x,y,f,rpar,ipar)

@@ -41,7 +41,12 @@ program test_mini_cloud_3
   real(dp), allocatable, dimension(:) :: T_f, p_f
   real(dp) :: m_seed, Nc, rho_c_tot, rho_d_mean
 
-  integer :: nsp
+  integer :: j, nsp
+  !! Vapours: number, index of the key vapour, name and undepleted mass mixing ratio
+  integer :: nvap
+  integer, allocatable, dimension(:) :: iv
+  character(len=20), allocatable, dimension(:) :: sp_v
+  real(dp), allocatable, dimension(:) :: q_v0
   real(dp) :: T_eff, k_ir, tau
   real(dp), dimension(3) :: vf_tmp
 
@@ -75,6 +80,7 @@ program test_mini_cloud_3
       !! Y-dwarf test case: KCl + ZnS
 
       nsp = 2
+      nvap = nsp
 
       nlay = 192
       nlev = nlay + 1
@@ -157,7 +163,11 @@ program test_mini_cloud_3
 
       m_seed = V_seed * rho_d(1)
 
-      allocate(q_v(nlay,nsp), q_0(nlay), q_1(nlay,nsp), q_2(nlay), q0(2*nsp+2), q(nlay,2*nsp+2))
+      !! Each condensate has its own key vapour
+      allocate(iv(nsp))
+      iv(:) = (/(j, j = 1, nsp)/)
+
+      allocate(q_v(nlay,nvap), q_0(nlay), q_1(nlay,nsp), q_2(nlay), q0(nvap+nsp+2), q(nlay,nvap+nsp+2))
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
       q_v(:,:) = 1e-37_dp
@@ -166,7 +176,7 @@ program test_mini_cloud_3
       q_2(:) = 1e-37_dp
 
       q0(:) = 1e-37_dp
-      q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
+      q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
       q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
 
@@ -186,24 +196,24 @@ program test_mini_cloud_3
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:)
-        q(:,nsp+2:2*nsp+1) = q_1(:,:)
-        q(:,2*nsp+2) = q_2(:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1) = q_0(:)
+        q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
+        q(:,nvap+nsp+2) = q_2(:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         else
           call vert_adv_exp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         end if
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, 2*nsp+2, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_0(:) = q(:,nsp+1)
-        q_1(:,:) = q(:,nsp+2:2*nsp+1)
-        q_2(:) = q(:,2*nsp+2)
+        q_v(:,:) = q(:,1:nvap)
+        q_0(:) = q(:,nvap+1)
+        q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
+        q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
@@ -216,17 +226,17 @@ program test_mini_cloud_3
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:)
-        q(:,nsp+2:2*nsp+1) = q_1(:,:)
-        q(:,2*nsp+2) = q_2(:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1) = q_0(:)
+        q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
+        q(:,nvap+nsp+2) = q_2(:)
 
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, 2*nsp+2, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_0(:) = q(:,nsp+1)
-        q_1(:,:) = q(:,nsp+2:2*nsp+1)
-        q_2(:) = q(:,2*nsp+2)
+        q_v(:,:) = q(:,1:nvap)
+        q_0(:) = q(:,nvap+1)
+        q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
+        q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
@@ -242,23 +252,23 @@ program test_mini_cloud_3
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:)
-        q(:,nsp+2:2*nsp+1) = q_1(:,:)
-        q(:,2*nsp+2) = q_2(:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1) = q_0(:)
+        q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
+        q(:,nvap+nsp+2) = q_2(:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         else
           call vert_adv_exp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
-        q_0(:) = max(q(:,nsp+1), 1e-37_dp)
-        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-37_dp)
-        q_2(:) = max(q(:,2*nsp+2), q2_floor)
+        q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
+        q_0(:) = max(q(:,nvap+1), 1e-37_dp)
+        q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1), 1e-37_dp)
+        q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
@@ -308,11 +318,17 @@ program test_mini_cloud_3
 
       call output(n, time, nlay)
 
-    case(3)
+    case(3,4)
 
       !! L-T transition dwarf case: TiO2, Al2O3, Fe, Mg2SiO4
 
+      !! Example 4 adds CaTiO3 and MgSiO3, with shared Ti and Mg vapour, and follows SiO and Ca
       nsp = 4
+      nvap = 4
+      if (example == 4) then
+        nsp = 6
+        nvap = 6
+      end if
 
       nlay = 192
       nlev = nlay + 1
@@ -367,15 +383,29 @@ program test_mini_cloud_3
       VMR(:,1) = 0.85_dp
       VMR(:,2) = 0.15_dp
 
-      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nsp))
-      sp = (/'TiO2   ', 'Al2O3  ', 'Fe     ', 'Mg2SiO4'/)
-      rho_d = (/4.23_dp, 3.986_dp, 7.874_dp, 3.21_dp/)
-      mol_w_sp = (/79.866_dp, 101.961_dp, 55.845_dp, 140.693_dp/)
-      mol_w_v = (/79.866_dp, 26.98153860_dp, 55.845_dp, 24.305_dp/)
+      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nvap), iv(nsp))
+      sp(1:4) = (/'TiO2   ', 'Al2O3  ', 'Fe     ', 'Mg2SiO4'/)
+      rho_d(1:4) = (/4.23_dp, 3.986_dp, 7.874_dp, 3.21_dp/)
+      mol_w_sp(1:4) = (/79.866_dp, 101.961_dp, 55.845_dp, 140.693_dp/)
+      mol_w_v(1:4) = (/79.866_dp, 26.98153860_dp, 55.845_dp, 24.305_dp/)
+      if (example == 4) then
+        sp(5:6) = (/'CaTiO3', 'MgSiO3'/)
+        rho_d(5:6) = (/3.98_dp, 3.19_dp/)
+        mol_w_sp(5:6) = (/135.943_dp, 100.389_dp/)
+      end if
+
+      !! Vapours in q_v, and the key vapour of each condensate
+      iv(1:4) = (/1, 2, 3, 4/)
+      if (example == 4) then
+        iv(5:6) = (/1, 4/)
+        allocate(sp_v(nvap), q_v0(nvap))
+        sp_v = (/'TiO2', 'Al  ', 'Fe  ', 'Mg  ', 'SiO ', 'Ca  '/)
+        mol_w_v(5:6) = (/44.085_dp, 40.078_dp/)
+      end if
 
       m_seed = V_seed * rho_d(1)
 
-      allocate(q_v(nlay,nsp), q_0(nlay), q_1(nlay,nsp), q_2(nlay), q0(2*nsp+2), q(nlay,2*nsp+2))
+      allocate(q_v(nlay,nvap), q_0(nlay), q_1(nlay,nsp), q_2(nlay), q0(nvap+nsp+2), q(nlay,nvap+nsp+2))
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
       q_v(:,:) = 1e-37_dp
@@ -384,11 +414,16 @@ program test_mini_cloud_3
       q_2(:) = 1e-37_dp
 
       q0(:) = 1e-37_dp
-      q0(2*nsp+2) = q2_floor   ! q_2 lower boundary
+      q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
       q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
       q0(3) = 2.88e-5_dp * mol_w_v(3)/W_H
       q0(4) = 3.63e-5_dp * mol_w_v(4)/W_H
+      if (example == 4) then
+        q0(5) = 3.55e-5_dp * mol_w_v(5)/W_H
+        q0(6) = 2.00e-6_dp * mol_w_v(6)/W_H
+        q_v0(:) = q0(1:nvap)
+      end if
 
       time = 0.0_dp
       n = 0
@@ -406,24 +441,24 @@ program test_mini_cloud_3
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:)
-        q(:,nsp+2:2*nsp+1) = q_1(:,:)
-        q(:,2*nsp+2) = q_2(:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1) = q_0(:)
+        q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
+        q(:,nvap+nsp+2) = q_2(:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         else
           call vert_adv_exp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         end if
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, 2*nsp+2, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_0(:) = q(:,nsp+1)
-        q_1(:,:) = q(:,nsp+2:2*nsp+1)
-        q_2(:) = q(:,2*nsp+2)
+        q_v(:,:) = q(:,1:nvap)
+        q_0(:) = q(:,nvap+1)
+        q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
+        q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
@@ -431,22 +466,24 @@ program test_mini_cloud_3
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
+          !! sp_v and q_v0 are only allocated in example 4, otherwise they are not present
           call mini_cloud_3_lognormal_mix(i, Tl(i), pl(i), grav, mu(i), met, cp(i), VMR(i,:), t_step, sp, sp_bg, &
-            & nsp, q_v(i,:), q_0(i), q_1(i,:), q_2(i), dTdt(i))
+            & nsp, q_v(i,:), q_0(i), q_1(i,:), q_2(i), dTdt(i), &
+            & sp_v, q_v0)
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:)
-        q(:,nsp+2:2*nsp+1) = q_1(:,:)
-        q(:,2*nsp+2) = q_2(:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1) = q_0(:)
+        q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
+        q(:,nvap+nsp+2) = q_2(:)
 
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, 2*nsp+2, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_0(:) = q(:,nsp+1)
-        q_1(:,:) = q(:,nsp+2:2*nsp+1)
-        q_2(:) = q(:,2*nsp+2)
+        q_v(:,:) = q(:,1:nvap)
+        q_0(:) = q(:,nvap+1)
+        q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
+        q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
@@ -462,23 +499,23 @@ program test_mini_cloud_3
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1) = q_0(:)
-        q(:,nsp+2:2*nsp+1) = q_1(:,:)
-        q(:,2*nsp+2) = q_2(:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1) = q_0(:)
+        q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
+        q(:,nvap+nsp+2) = q_2(:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         else
           call vert_adv_exp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp+2, q(:,nsp+1:))
+                            vf(:,:), nsp+2, q(:,nvap+1:))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
-        q_0(:) = max(q(:,nsp+1), 1e-37_dp)
-        q_1(:,:) = max(q(:,nsp+2:2*nsp+1), 1e-37_dp)
-        q_2(:) = max(q(:,2*nsp+2), q2_floor)
+        q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
+        q_0(:) = max(q(:,nvap+1), 1e-37_dp)
+        q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1), 1e-37_dp)
+        q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
           call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
@@ -559,7 +596,7 @@ contains
     end if
 
     do i = 1, nlay
-      write(u1,*) t, time, Tl(i), pl(i), grav, mu(i), VMR(i,:), q_v(i,:), q_0(i), q_1(i,:), q_2(i), vf(i,:), dTdt(i)
+      write(u1,*) t, time, Tl(i), pl(i), grav, mu(i), VMR(i,:), q_v(i,iv(:)), q_0(i), q_1(i,:), q_2(i), vf(i,:), dTdt(i)
       write(u2,*) t, time, pl(i), k_ext(i,:)
       write(u3,*) t, time, pl(i), ssa(i,:)
       write(u4,*) t, time, pl(i), g(i,:)

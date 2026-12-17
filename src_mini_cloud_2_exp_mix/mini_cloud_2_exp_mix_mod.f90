@@ -44,19 +44,27 @@ module mini_cloud_2_exp_mix_mod
   real(dp), parameter :: r_seed = 1e-7_dp
   real(dp), parameter :: V_seed = 4.0_dp/3.0_dp * pi * r_seed**3
 
+  !! Maximum number of vapours per condensate
+  integer, parameter :: nv_max = 2
+
   !! Cloud properties container
   type cld_sp
 
     integer :: idx
 
     character(len=20) :: sp
-    real(dp) :: rho_d, mol_w_sp, Rd_v
+    real(dp) :: rho_d, mol_w_sp
     real(dp) :: r0, V0, m0, d0, r_seed, m_seed
 
-    real(dp) :: sat, p_vap, vth, sig, D, alp_c
+    real(dp) :: sat, p_vap, sig, alp_c
 
-    real(dp) :: mol_w_v, m_v, v2c
-    real(dp) :: nu_key   ! Key vapour units per formula unit
+    !! Vapours needed by the condensate, the first is the key vapour
+    integer :: n_v
+    character(len=20), dimension(nv_max) :: vap
+    integer, dimension(nv_max) :: nu   ! Vapour units per formula unit
+    integer, dimension(nv_max) :: iv   ! Index in q_v
+    real(dp), dimension(nv_max) :: mol_w_v, v2c, vth, D, Rd_v
+    real(dp), dimension(nv_max) :: q_v0   ! Undepleted mass mixing ratio
 
     integer :: inuc
     real(dp) :: Nf, alp_nuc, g
@@ -65,12 +73,12 @@ module mini_cloud_2_exp_mix_mod
 
   end type cld_sp
 
-  integer :: ndust
+  integer :: ndust, nvap
 
   !! Cloud properties array
   type(cld_sp), dimension(:), allocatable :: cld
 
-  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, cp, Rd, mfp_a, eta_a, kap_a, nu_a, met, cld, ndust)
+  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, cp, Rd, mfp_a, eta_a, kap_a, nu_a, met, cld, ndust, nvap)
 
   !! Diameter, LJ potential and molecular weight for background gases
   real(dp), parameter :: d_OH = 3.06e-8_dp, LJ_OH = 100.0_dp * kb, molg_OH = 17.00734_dp  ! estimate
@@ -101,7 +109,7 @@ module mini_cloud_2_exp_mix_mod
   !$omp threadprivate(d_g, LJ_g, molg_g, eta_g)
 
   public :: mini_cloud_2_exp_mix, RHS_mom, jac_dum
-  private :: calc_coal, calc_coag, calc_cond, calc_hom_nuc, calc_seed_evap, &
+  private :: calc_coal, calc_coag, calc_cond, surf_ratio, vapour_share, calc_hom_nuc, calc_seed_evap, &
     & p_vap_sp, sig_sp, l_heat_sp, eta_a_mix, kappa_a_mix
 
   !! DLSODE message flag, shared between threads
@@ -110,7 +118,8 @@ module mini_cloud_2_exp_mix_mod
   contains
 
   subroutine mini_cloud_2_exp_mix(ilay, T_in, P_in, grav_in, mu_in, met_in, cp_in, bg_VMR_in, t_end, sp_in, sp_bg, &
-    & n_in, q_v, q_0, q_1, dTdt)
+    & n_in, q_v, q_0, q_1, dTdt, &
+    & sp_v, q_v0)
     implicit none
 
     ! Input variables
@@ -122,8 +131,14 @@ module mini_cloud_2_exp_mix_mod
 
     ! Input/Output tracer values
     real(dp), intent(inout) :: q_0
-    real(dp), dimension(n_in), intent(inout) :: q_v, q_1
+    real(dp), dimension(:), intent(inout) :: q_v      ! One per vapour
+    real(dp), dimension(n_in), intent(inout) :: q_1
     real(dp), intent(out) :: dTdt
+
+    ! Name and undepleted mass mixing ratio of each vapour in q_v
+    ! Without these, each condensate has its own key vapour
+    character(len=20), dimension(:), intent(in), optional :: sp_v
+    real(dp), dimension(:), intent(in), optional :: q_v0
 
     integer :: ncall, nfail
     integer, parameter :: max_restart = 3
@@ -140,7 +155,7 @@ module mini_cloud_2_exp_mix_mod
     integer :: rworkdim, iworkdim
     real(dp) :: rtol, atol
     real(dp), allocatable, dimension(:) :: atol_v
-    integer :: jj
+    integer :: jj, k
 
     !! Work variables
     integer :: n_bg
@@ -150,9 +165,12 @@ module mini_cloud_2_exp_mix_mod
 
     ndust = n_in
 
+    !! Number of vapours
+    nvap = size(q_v)
+
     !! Alter input values to mini-cloud units
     !! (note, some are obvious not not changed in case specific models need different conversion factors)
-    n_eq = ndust*2+1
+    n_eq = ndust + nvap + 1
 
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
@@ -199,7 +217,7 @@ module mini_cloud_2_exp_mix_mod
     call kappa_a_mix(n_bg, sp_bg, VMR_bg, T, kap_a)
 
     !! Get the basic cloud species properties
-    call cloud_sp(ndust, sp_in, T, rho, mu)
+    call cloud_sp(ndust, sp_in, T, rho, mu, sp_v, q_v0)
 
     ! -----------------------------------------
     ! ***  parameters for the DLSODE solver  ***
@@ -250,7 +268,7 @@ module mini_cloud_2_exp_mix_mod
     allocate(atol_v(n_eq))
     atol_v(:) = atol
     do jj = 1, ndust
-      atol_v(1+jj) = max(atol, atol_q1_rel*(y(1+jj) + y(1+ndust+jj)))
+      atol_v(1+jj) = max(atol, atol_q1_rel*(y(1+jj) + y(1+ndust+cld(jj)%iv(1))))
     end do
 
     t_now = 0.0_dp
@@ -290,7 +308,11 @@ module mini_cloud_2_exp_mix_mod
     end if
 
     !! Return over-evaporated condensate to the vapour
-    y(2+ndust:) = y(2+ndust:) + cld(:)%v2c*min(y(2:2+ndust-1), 0.0_dp)
+    do jj = 1, ndust
+      do k = 1, cld(jj)%n_v
+        y(1+ndust+cld(jj)%iv(k)) = y(1+ndust+cld(jj)%iv(k)) + cld(jj)%v2c(k)*min(y(1+jj), 0.0_dp)
+      end do
+    end do
 
     !! Limit y values
     y(:) = max(y(:),tracer_floor)
@@ -320,11 +342,12 @@ module mini_cloud_2_exp_mix_mod
     real(dp) :: f_coal, f_coag
     real(dp) :: m_c, r_n, r_c, Kn, vf
 
-    integer :: j
+    integer :: j, k
     real(dp) :: N_c, rho_c_t, rho_d_m, V_tot
     real(dp) :: gam_fac, Rey, St
-    real(dp), dimension(ndust) :: rho_c, rho_v, V_mix
-    real(dp), dimension(ndust) :: p_v, n_v
+    real(dp), dimension(ndust) :: rho_c, V_mix
+    real(dp), dimension(nvap) :: rho_v
+    real(dp), dimension(ndust,nv_max) :: p_v, n_v
     real(dp), dimension(ndust) :: f_nuc_hom, f_cond, f_seed_evap
     real(dp) :: J_nuc, J_evap
     real(dp), dimension(ndust) :: dq1
@@ -343,8 +366,13 @@ module mini_cloud_2_exp_mix_mod
     rho_v(:) = y_eval(2+ndust:)*rho   ! Convert to real mass density
 
     !! Find the true vapour VMR
-    p_v(:) = rho_v(:) * cld(:)%Rd_v * T     !! Pressure of vapour
-    n_v(:) = p_v(:)/(kb*T)        !! Number density of vapour
+    p_v(:,:) = 0.0_dp
+    do j = 1, ndust
+      do k = 1, cld(j)%n_v
+        p_v(j,k) = rho_v(cld(j)%iv(k)) * cld(j)%Rd_v(k) * T     !! Pressure of vapour
+      end do
+    end do
+    n_v(:,:) = p_v(:,:)/(kb*T)        !! Number density of vapour
 
     !! Mean mass of particle
     rho_c_t = sum(rho_c(:))
@@ -372,10 +400,16 @@ module mini_cloud_2_exp_mix_mod
     vf = max(St * gam_fac * Rey, 1e-30_dp)
 
     !! Find supersaturation ratio
-    cld(:)%sat = p_v(:)/cld(:)%p_vap
+    do j = 1, ndust
+      cld(j)%sat = p_v(j,1)/cld(j)%p_vap
+      !! Reduction if the other vapours are depleted
+      do k = 2, cld(j)%n_v
+        cld(j)%sat = cld(j)%sat * (rho_v(cld(j)%iv(k))/(rho*cld(j)%q_v0(k)))**(real(cld(j)%nu(k),dp)/real(cld(j)%nu(1),dp))
+      end do
+    end do
 
     !! Calculate condensation rate
-    call calc_cond(ndust, r_c, Kn, n_v(:), V_mix(:), f_cond)
+    call calc_cond(ndust, r_c, Kn, n_v(:,:), V_mix(:), f_cond)
 
     !! Limit evaporation to the available mass
     do j = 1, ndust
@@ -391,7 +425,7 @@ module mini_cloud_2_exp_mix_mod
     end do
 
     !! Calculate homogenous nucleation rate
-    call calc_hom_nuc(ndust, n_v(:), f_nuc_hom)
+    call calc_hom_nuc(ndust, n_v(:,1), f_nuc_hom)
 
     !! Calculate seed particle evaporation rate
     call calc_seed_evap(ndust, N_c, m_c, f_seed_evap)
@@ -414,8 +448,13 @@ module mini_cloud_2_exp_mix_mod
     dq1(1) = dq1(1) + cld(1)%m_seed*J_nuc
     f(2:2+ndust-1) = dq1(:)
 
-    !! Vapour change for each species
-    f(2+ndust:) = -cld(:)%v2c*dq1(:)
+    !! Change of each vapour from its condensates
+    f(2+ndust:) = 0.0_dp
+    do j = 1, ndust
+      do k = 1, cld(j)%n_v
+        f(1+ndust+cld(j)%iv(k)) = f(1+ndust+cld(j)%iv(k)) - cld(j)%v2c(k)*dq1(j)
+      end do
+    end do
 
     !! Convert f to ratios
     f(1) = f(1)/nd_atm
@@ -429,43 +468,134 @@ module mini_cloud_2_exp_mix_mod
 
     integer, intent(in) :: ndust
     real(dp), intent(in) :: r_c, Kn
-    real(dp), dimension(ndust), intent(in) :: n_v, V_mix
+    real(dp), dimension(ndust,nv_max), intent(in) :: n_v
+    real(dp), dimension(ndust), intent(in) :: V_mix
 
     real(dp), dimension(ndust), intent(out) :: dmdt
 
-    integer :: j
-    real(dp) :: dmdt_low, Knd, Kn_crit
-    real(dp) :: low_coeff, high_coeff, driving
+    integer :: j, k, nv
+    real(dp) :: dmdt_low, driving
+    real(dp) :: Knd, Kn_crit
+    real(dp), dimension(nv_max) :: low_coeff, high_coeff, f_share, beta, rate
 
     do j = 1, ndust
 
-      !! Rate coefficients without the supersaturation factor
-      !! <r>/r_c = Gamma(4/3), <r^2>/r_c^2 = Gamma(5/3)
-      !! 1/nu_key formula units per key vapour impact (Helling & Woitke 2006)
-      low_coeff = 4.0_dp * pi * r_c * cld(j)%D * (cld(j)%m0/cld(j)%nu_key) * g43
-      high_coeff = 4.0_dp * pi * r_c**2 * cld(j)%vth * (cld(j)%m0/cld(j)%nu_key) * cld(j)%alp_c * g53
-      driving = n_v(j) * (1.0_dp - 1.0_dp/cld(j)%sat)
+      nv = cld(j)%n_v
+
+      do k = 1, nv
+
+        !! Rate coefficients without the supersaturation factor
+        !! <r>/r_c = Gamma(4/3), <r^2>/r_c^2 = Gamma(5/3)
+        !! 1/nu formula units per vapour impact (Helling & Woitke 2006)
+        low_coeff(k) = 4.0_dp * pi * r_c * cld(j)%D(k) * (cld(j)%m0/real(cld(j)%nu(k),dp)) * g43
+        high_coeff(k) = 4.0_dp * pi * r_c**2 * cld(j)%vth(k) * (cld(j)%m0/real(cld(j)%nu(k),dp)) * cld(j)%alp_c * g53
+
+        !! Critical Knudsen number
+        Kn_crit = Kn * (high_coeff(k)/low_coeff(k))
+
+        !! Kn' (Woitke & Helling 2003)
+        Knd = Kn/Kn_crit
+
+        !! Transition regime interpolation (Fuchs & Sutugin 1971)
+        beta(k) = fuchs_sutugin(Knd, cld(j)%alp_c)
+
+        !! Growing condensates share the collisions of each vapour
+        f_share(k) = 1.0_dp
+        if (cld(j)%sat > 1.0_dp) f_share(k) = vapour_share(ndust, j, k)
+
+        rate(k) = max(low_coeff(k)*beta(k)*f_share(k)*n_v(j,k), 1.0e-300_dp)
+
+      end do
+
+      !! The scarcest vapour limits the rate (Helling & Woitke 2006)
+      k = minloc(rate(1:nv), dim=1)
+      driving = n_v(j,k) * (1.0_dp - surf_ratio(nv, cld(j)%nu(1:nv), rate(1:nv), k, cld(j)%sat))
 
       !! Diffusive limited regime (Kn << 1) [g s-1]
-      dmdt_low = low_coeff * driving
+      dmdt_low = low_coeff(k) * driving
 
       !! If evaporation, weight rate by current condensed volume ratio (Woitke et al. 2020)
       if (cld(j)%sat < 1.0_dp) then
         dmdt_low = dmdt_low * V_mix(j)
+      else
+        dmdt_low = dmdt_low * f_share(k)
       end if
 
-      !! Critical Knudsen number
-      Kn_crit = Kn * (high_coeff/low_coeff)
-
-      !! Kn' (Woitke & Helling 2003)
-      Knd = Kn/Kn_crit
-
-      !! Transition regime interpolation (Fuchs & Sutugin 1971)
       !! Mass change rate
-      dmdt(j) = dmdt_low * fuchs_sutugin(Knd, cld(j)%alp_c)
+      dmdt(j) = dmdt_low * beta(k)
+
     end do
 
   end subroutine calc_cond
+
+  !! Ratio of surface to gas density for the limiting vapour kl, from S = 1 at the particle surface
+  pure function surf_ratio(n_v, nu, rate, kl, sat) result(u)
+    implicit none
+
+    integer, intent(in) :: n_v, kl
+    integer, dimension(n_v), intent(in) :: nu
+    real(dp), dimension(n_v), intent(in) :: rate
+    real(dp), intent(in) :: sat
+
+    real(dp) :: u
+
+    integer :: i, k
+    real(dp) :: x, dx, ex, g, dg, b, ln_ss
+    real(dp), dimension(n_v) :: w, a
+
+    if (n_v == 1) then
+      u = 1.0_dp/sat
+      return
+    end if
+
+    !! Exponents per key vapour, rates relative to the other vapours
+    w(:) = real(nu(:),dp)/real(nu(1),dp)
+    a(:) = rate(kl)/rate(:)
+    ln_ss = log(min(sat, 1.0e300_dp))
+
+    !! Newton iteration for x = log(u)
+    x = -ln_ss/sum(w(:)*a(:))
+    do i = 1, 100
+      ex = exp(min(x, 700.0_dp))
+      g = ln_ss + w(kl)*x
+      dg = w(kl)
+      do k = 1, n_v
+        if (k == kl) cycle
+        b = max(1.0_dp - a(k) + a(k)*ex, 1.0e-300_dp)
+        g = g + w(k)*log(b)
+        dg = dg + w(k)*a(k)*ex/b
+      end do
+      dx = g/dg
+      x = x - dx
+      if (abs(dx) < 1.0e-13_dp*max(1.0_dp, abs(x))) exit
+    end do
+
+    u = exp(min(x, 700.0_dp))
+
+  end function surf_ratio
+
+  !! Share of the collisions of vapour k for condensate j, weighted by 1 - 1/S
+  function vapour_share(ndust, j, k) result(f_share)
+    implicit none
+
+    integer, intent(in) :: ndust, j, k
+
+    real(dp) :: f_share
+
+    integer :: i
+    real(dp) :: w_sum
+    real(dp), dimension(ndust) :: w_S
+
+    !! Weight 1 - 1/S for growing condensates, zero otherwise
+    w_S(:) = 1.0_dp - 1.0_dp/max(cld(:)%sat, 1.0_dp)
+
+    w_sum = 0.0_dp
+    do i = 1, ndust
+      if (any(cld(i)%iv(1:cld(i)%n_v) == cld(j)%iv(k))) w_sum = w_sum + w_S(i)
+    end do
+    f_share = w_S(j)/w_sum
+
+  end function vapour_share
 
   !! modified classical nucleation theory (MCNT)
   subroutine calc_hom_nuc(ndust, n_v, J_hom)
@@ -525,7 +655,7 @@ module mini_cloud_2_exp_mix_mod
 
           !! Calculate !!inverse!! of tau_gr
           tau_gr = (f0 * N_star**(twothird)) * alpha * sqrt(kbT &
-            & / (2.0_dp * pi * cld(j)%mol_w_v * amu)) * n_v(j)
+            & / (2.0_dp * pi * cld(j)%mol_w_v(1) * amu)) * n_v(j)
 
           !! Finally calculate J_star [cm-3 s-1] ! Note underfloat limiter here
           J_hom(j) = n_v(j) * tau_gr * Zel * exp(max(-300.0_dp, N_star_1*ln_ss - dg_rt))
@@ -743,14 +873,16 @@ module mini_cloud_2_exp_mix_mod
 
   end function coal_eff_coll
 
-  subroutine cloud_sp(ndust, sp_in, T, rho, mu)
+  subroutine cloud_sp(ndust, sp_in, T, rho, mu, sp_v, q_v0)
     implicit none
 
     integer, intent(in) :: ndust
     character(len=20), dimension(ndust), intent(in) :: sp_in
     real(dp), intent(in) :: T, rho, mu
+    character(len=20), dimension(:), intent(in), optional :: sp_v
+    real(dp), dimension(:), intent(in), optional :: q_v0
 
-    integer :: j
+    integer :: j, k, l, n_v
 
     !! Species with missing vapour pressure or latent heat data
     do j = 1, ndust
@@ -760,6 +892,18 @@ module mini_cloud_2_exp_mix_mod
         error stop 'mini_cloud_2_exp_mix: unsupported condensate species (no vapour pressure data)'
       end select
     end do
+
+    !! Check the vapours
+    if (present(sp_v) .neqv. present(q_v0)) then
+      error stop 'mini_cloud_2_exp_mix: sp_v and q_v0 must be given together'
+    end if
+    if (present(sp_v)) then
+      if ((size(sp_v) /= nvap) .or. (size(q_v0) /= nvap)) then
+        error stop 'mini_cloud_2_exp_mix: q_v, sp_v and q_v0 must have the same size'
+      end if
+    else if (nvap /= ndust) then
+      error stop 'mini_cloud_2_exp_mix: q_v needs one value per condensate without sp_v'
+    end if
 
     !! Allocate global cld type array
     allocate(cld(ndust))
@@ -772,8 +916,9 @@ module mini_cloud_2_exp_mix_mod
       cld(j)%sp = sp_in(j)
 
       !! Calculate the basic cloud properties
-      !! Key vapour units per formula unit
-      cld(j)%nu_key = 1.0_dp
+      !! One vapour per condensate unless given below
+      cld(j)%n_v = 1
+      cld(j)%nu(:) = 1
 
       select case(trim(cld(j)%sp))
 
@@ -787,8 +932,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%alp_nuc = 1.0_dp
 
         ! Key reaction: C -> C[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'C'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('TiC')
 
@@ -798,8 +943,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: 2 Ti + C2H2 -> 2 TiC[s] + H2
-        cld(j)%mol_w_v = 47.8670_dp
-        cld(j)%v2c = (2.0_dp*cld(j)%mol_w_v)/(2.0_dp*cld(j)%mol_w_sp)
+        cld(j)%vap(1) = 'Ti'
+        cld(j)%mol_w_v(1) = 47.8670_dp
 
       case('SiC')
 
@@ -809,8 +954,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Si2C -> SiC[s] + Si
-        cld(j)%mol_w_v = 68.1817_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Si2C'
+        cld(j)%mol_w_v(1) = 68.1817_dp
 
       case('CaTiO3')
 
@@ -820,8 +965,11 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Ca + TiO + 2 H2O -> CaTiO3[s] + 2 H2
-        cld(j)%mol_w_v = 40.0780_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        ! All Ti gas as TiO2
+        cld(j)%n_v = 2
+        cld(j)%vap(1:2) = (/'TiO2', 'Ca  '/)
+        cld(j)%nu(1:2) = (/1, 1/)
+        cld(j)%mol_w_v(1:2) = (/79.866_dp, 40.0780_dp/)
 
       case('Al2O3')
 
@@ -831,9 +979,9 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: 2 Al + 3 H2O -> Al2O3[s] + 3 H2
-        cld(j)%mol_w_v = 26.98153860_dp
-        cld(j)%nu_key = 2.0_dp
-        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Al'
+        cld(j)%nu(1) = 2
+        cld(j)%mol_w_v(1) = 26.98153860_dp
 
       case('TiO2')
 
@@ -845,8 +993,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%alp_nuc = 1.0_dp
 
         ! Key reaction: TiO2 -> TiO2[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'TiO2'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('VO')
 
@@ -856,8 +1004,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: VO -> VO[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'VO'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('Fe')
 
@@ -867,8 +1015,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Fe -> Fe[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Fe'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('FeO')
 
@@ -878,8 +1026,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Fe + H2O -> FeO[s] + H2
-        cld(j)%mol_w_v = 55.845_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Fe'
+        cld(j)%mol_w_v(1) = 55.845_dp
 
       case('Fe2O3')
 
@@ -889,9 +1037,9 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: 2 Fe + 3 H2O -> Fe2O3[s] + 3 H2
-        cld(j)%mol_w_v = 55.845_dp
-        cld(j)%nu_key = 2.0_dp
-        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Fe'
+        cld(j)%nu(1) = 2
+        cld(j)%mol_w_v(1) = 55.845_dp
 
       case('FeS')
 
@@ -901,8 +1049,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Fe + H2S -> FeS[s] + H2
-        cld(j)%mol_w_v = 55.845_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Fe'
+        cld(j)%mol_w_v(1) = 55.845_dp
 
       case('Mg2SiO4')
 
@@ -912,9 +1060,10 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: 2 Mg + SiO + 3 H2O -> Mg2SiO4[s] + 3 H2
-        cld(j)%mol_w_v = 24.305_dp
-        cld(j)%nu_key = 2.0_dp
-        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%n_v = 2
+        cld(j)%vap(1:2) = (/'Mg ', 'SiO'/)
+        cld(j)%nu(1:2) = (/2, 1/)
+        cld(j)%mol_w_v(1:2) = (/24.305_dp, 44.085_dp/)
 
       case('MgSiO3')
 
@@ -924,8 +1073,10 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Mg + SiO + 2 H2O -> MgSiO3[s] + H2
-        cld(j)%mol_w_v = 24.305_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%n_v = 2
+        cld(j)%vap(1:2) = (/'Mg ', 'SiO'/)
+        cld(j)%nu(1:2) = (/1, 1/)
+        cld(j)%mol_w_v(1:2) = (/24.305_dp, 44.085_dp/)
 
       case('MgO')
 
@@ -935,8 +1086,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Mg + H2O -> MgO[s] + H2
-        cld(j)%mol_w_v = 24.305_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Mg'
+        cld(j)%mol_w_v(1) = 24.305_dp
 
       case('MgS')
 
@@ -946,8 +1097,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Mg + H2S -> MgS[s] + H2
-        cld(j)%mol_w_v = 24.305_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Mg'
+        cld(j)%mol_w_v(1) = 24.305_dp
 
       case('SiO2')
 
@@ -957,8 +1108,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: SiO + H2O -> SiO2[s] + H2O
-        cld(j)%mol_w_v = 44.085_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'SiO'
+        cld(j)%mol_w_v(1) = 44.085_dp
 
       case('SiO')
 
@@ -970,8 +1121,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%alp_nuc = 1.0_dp
 
         ! Key reaction: SiO -> SiO[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'SiO'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('SiS')
 
@@ -981,8 +1132,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: SiS -> SiS[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'SiS'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('Cr')
 
@@ -992,8 +1143,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Cr -> Cr[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Cr'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('MnS')
 
@@ -1003,8 +1154,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Mn + H2S -> MnS[s] + H2
-        cld(j)%mol_w_v = 54.938045_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Mn'
+        cld(j)%mol_w_v(1) = 54.938045_dp
 
       case('Na2S')
 
@@ -1014,9 +1165,9 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: 2 Na + H2S -> Na2S[s] + H2
-        cld(j)%mol_w_v = 22.98976928_dp
-        cld(j)%nu_key = 2.0_dp
-        cld(j)%v2c = cld(j)%nu_key*cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Na'
+        cld(j)%nu(1) = 2
+        cld(j)%mol_w_v(1) = 22.98976928_dp
 
       case('ZnS')
 
@@ -1026,8 +1177,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: Zn + H2S -> ZnS[s] + H2
-        cld(j)%mol_w_v =  65.38_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'Zn'
+        cld(j)%mol_w_v(1) = 65.38_dp
 
       case('KCl')
 
@@ -1039,8 +1190,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%alp_nuc = 1.0_dp
 
         ! Key reaction: KCl -> KCl[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'KCl'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('NaCl')
 
@@ -1052,8 +1203,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%alp_nuc = 1.0_dp
 
         ! Key reaction: NaCl -> NaCl[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'NaCl'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('NH4Cl')
 
@@ -1063,8 +1214,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: NH3 + HCl -> NH4C[s]
-        cld(j)%mol_w_v = 36.4609_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'HCl'
+        cld(j)%mol_w_v(1) = 36.4609_dp
 
       case('H2O')
 
@@ -1074,8 +1225,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: H2O -> H2O[l/s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'H2O'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('NH3')
 
@@ -1085,8 +1236,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: NH3 -> NH3[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'NH3'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('CH4')
 
@@ -1096,8 +1247,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: CH4 -> CH4[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'CH4'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('CO')
 
@@ -1107,8 +1258,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: CO -> CO[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'CO'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('CO2')
 
@@ -1118,8 +1269,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: CO2 -> CO2[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'CO2'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('H2SO4')
 
@@ -1129,8 +1280,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: SO3 + H2O -> H2SO4[l]
-        cld(j)%mol_w_v = 80.0632_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'SO3'
+        cld(j)%mol_w_v(1) = 80.0632_dp
 
       case ('NH4SH')
 
@@ -1140,8 +1291,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: NH3 + H2S -> NH4SH[s]
-        cld(j)%mol_w_v = 34.08_dp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'H2S'
+        cld(j)%mol_w_v(1) = 34.08_dp
 
       case('H2S')
 
@@ -1151,8 +1302,8 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: H2S -> H2S[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'H2S'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case('O2')
 
@@ -1162,14 +1313,43 @@ module mini_cloud_2_exp_mix_mod
         cld(j)%inuc = 0
 
         ! Key reaction: O2 -> (beta)O2[s]
-        cld(j)%mol_w_v = cld(j)%mol_w_sp
-        cld(j)%v2c = cld(j)%mol_w_v/cld(j)%mol_w_sp
+        cld(j)%vap(1) = 'O2'
+        cld(j)%mol_w_v(1) = cld(j)%mol_w_sp
 
       case default
         print*, 'Cloud species not found: ',   trim(cld(j)%sp)
         print*, 'STOP'
         stop
       end select
+
+      !! Find the index of each vapour in q_v
+      if (present(sp_v)) then
+        n_v = 0
+        do k = 1, cld(j)%n_v
+          do l = 1, nvap
+            if (sp_v(l) /= cld(j)%vap(k)) cycle
+            n_v = n_v + 1
+            cld(j)%iv(n_v) = l
+            cld(j)%nu(n_v) = cld(j)%nu(k)
+            cld(j)%mol_w_v(n_v) = cld(j)%mol_w_v(k)
+            cld(j)%q_v0(n_v) = q_v0(l)
+            exit
+          end do
+          if (n_v == 0) then
+            print*, 'mini_cloud_2_exp_mix: key vapour missing in sp_v: ', trim(cld(j)%sp), ' needs ', trim(cld(j)%vap(1))
+            error stop 'mini_cloud_2_exp_mix: key vapour missing in sp_v'
+          end if
+        end do
+        !! Vapours that are not in sp_v are assumed to be undepleted
+        cld(j)%n_v = n_v
+      else
+        n_v = 1
+        cld(j)%n_v = 1
+        cld(j)%iv(1) = j
+      end if
+
+      !! Vapour mass per condensed mass
+      cld(j)%v2c(1:n_v) = real(cld(j)%nu(1:n_v),dp)*cld(j)%mol_w_v(1:n_v)/cld(j)%mol_w_sp
 
       !! Find the constant values for the cloud species
       cld(j)%m0 = cld(j)%mol_w_sp * amu
@@ -1189,12 +1369,12 @@ module mini_cloud_2_exp_mix_mod
       cld(j)%p_vap = p_vap_sp(cld(j)%sp, T)
 
       !! Thermal velocity of vapour [cm s-1]
-      cld(j)%vth = sqrt((kb*T)/(2.0_dp*pi*cld(j)%mol_w_v*amu))
+      cld(j)%vth(1:n_v) = sqrt((kb*T)/(2.0_dp*pi*cld(j)%mol_w_v(1:n_v)*amu))
 
       !! Gaseous diffusion constant of vapour [cm2 s-1]
       !! - note d0 estimated!
-      cld(j)%D = 5.0_dp/(16.0_dp*Avo*cld(j)%d0**2*rho) * &
-        & sqrt((R_gas*T*mu)/(2.0_dp*pi) * (cld(j)%mol_w_v + mu)/cld(j)%mol_w_v)
+      cld(j)%D(1:n_v) = 5.0_dp/(16.0_dp*Avo*cld(j)%d0**2*rho) * &
+        & sqrt((R_gas*T*mu)/(2.0_dp*pi) * (cld(j)%mol_w_v(1:n_v) + mu)/cld(j)%mol_w_v(1:n_v))
 
       !! Surface tension is only needed for nucleating species
       if (cld(j)%inuc == 1) then
@@ -1204,17 +1384,27 @@ module mini_cloud_2_exp_mix_mod
       end if
 
       !! Specific gas constant of vapour [erg g-1 K-1]
-      cld(j)%Rd_v = R_gas/cld(j)%mol_w_v
+      cld(j)%Rd_v(1:n_v) = R_gas/cld(j)%mol_w_v(1:n_v)
 
       !! Latent heat of species [erg g-1]
       !! Convert from per key vapour unit to per formula unit
-      cld(j)%lh = cld(j)%nu_key * l_heat_sp(cld(j)%sp, T, cld(j)%mol_w_sp)
+      cld(j)%lh = real(cld(j)%nu(1),dp) * l_heat_sp(cld(j)%sp, T, cld(j)%mol_w_sp)
 
       !! Calculate g factor for condensation
       !cld(j)%g = (cld(j)%D*cld(j)%lh*cld(j)%m0)/(kap_a*T) * (cld(j)%lh/(cld(j)%Rd_v*T) - 1.0_dp) + cld(j)%Rd_v*T
       !cld(j)%g = 1.0_dp/cld(j)%g
 
     end do
+
+    !! Condensates with the same key vapour need sp_v
+    if (.not. present(sp_v)) then
+      do j = 2, ndust
+        if (any(cld(1:j-1)%vap(1) == cld(j)%vap(1))) then
+          print*, 'mini_cloud_2_exp_mix: condensates share the key vapour ', trim(cld(j)%vap(1)), ', give sp_v and q_v0'
+          error stop 'mini_cloud_2_exp_mix: condensates share a key vapour, give sp_v and q_v0'
+        end if
+      end do
+    end if
 
     !! Only species 1 can nucleate
     if (cld(1)%inuc /= 1) then

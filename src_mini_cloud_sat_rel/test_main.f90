@@ -1,6 +1,6 @@
 program test_mini_cloud_sat_rel
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
-  use mini_cloud_sat_rel_mod, only : mini_cloud_sat_rel
+  use mini_cloud_sat_rel_mod, only : mini_cloud_sat_rel, mini_cloud_sat_rel_mult
   use mini_cloud_vf_sat_rel_mod, only : mini_cloud_vf_sat_rel
   use mini_cloud_opac_mie_sat_rel_mod, only : init_opac_mie_sat_rel, opac_mie_sat_rel
   use vert_diff_imp_mod, only : vert_diff_imp
@@ -22,6 +22,11 @@ program test_mini_cloud_sat_rel
   real(dp) :: t_step, time
 
   integer :: nlay, nlev, i, j, n, u, nsp
+  !! Vapours: number, index of the key vapour, name and undepleted mass mixing ratio
+  integer :: nvap
+  integer, allocatable, dimension(:) :: iv
+  character(len=20), allocatable, dimension(:) :: sp_v
+  real(dp), allocatable, dimension(:) :: q_v0
   character(len=20), allocatable, dimension(:) :: sp
   character(len=20), allocatable, dimension(:) :: sp_bg
   real(dp), allocatable, dimension(:) :: Tl, pl, mu, pe, nd_atm, rho, Kzz
@@ -75,6 +80,7 @@ program test_mini_cloud_sat_rel
       nlay = 192
       nlev = nlay + 1
       nsp = 1
+      nvap = nsp
 
       n_wl = 11
       allocate(wl_e(n_wl+1), wl(n_wl), k_ext(nlay,n_wl), ssa(nlay,n_wl), g(nlay,n_wl))
@@ -186,7 +192,11 @@ program test_mini_cloud_sat_rel
       ! condensation timescale
       tau_cond = 10.0_dp
 
-      allocate(q_v(nlay,nsp), q_1(nlay,nsp), q0(2*nsp), q(nlay,2*nsp))
+      !! Each condensate has its own key vapour
+      allocate(iv(nsp))
+      iv(:) = (/(j, j = 1, nsp)/)
+
+      allocate(q_v(nlay,nvap), q_1(nlay,nsp), q0(nvap+nsp), q(nlay,nvap+nsp))
       allocate(vf(nlay,nsp), q_1_old(nlay,nsp), del(nlay))
 
       q_v(:,:) = 1e-37_dp
@@ -210,21 +220,21 @@ program test_mini_cloud_sat_rel
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1:2*nsp) = q_1(:,:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1:nvap+nsp) = q_1(:,:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         else
           call vert_adv_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         end if
 
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), 2*nsp, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), nvap+nsp, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_1(:,:) = q(:,nsp+1:2*nsp)
+        q_v(:,:) = q(:,1:nvap)
+        q_1(:,:) = q(:,nvap+1:nvap+nsp)
 
         !$omp parallel do default(shared), private(i,j), schedule(dynamic)
         do i = 1, nlay
@@ -236,13 +246,13 @@ program test_mini_cloud_sat_rel
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1:2*nsp) = q_1(:,:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1:nvap+nsp) = q_1(:,:)
 
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), 2*nsp, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), nvap+nsp, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_1(:,:) = q(:,nsp+1:2*nsp)
+        q_v(:,:) = q(:,1:nvap)
+        q_1(:,:) = q(:,nvap+1:nvap+nsp)
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -251,19 +261,19 @@ program test_mini_cloud_sat_rel
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1:2*nsp) = q_1(:,:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1:nvap+nsp) = q_1(:,:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         else
           call vert_adv_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
-        q_1(:,:) = max(q(:,nsp+1:2*nsp), 1e-37_dp)
+        q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
+        q_1(:,:) = max(q(:,nvap+1:nvap+nsp), 1e-37_dp)
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -306,11 +316,17 @@ program test_mini_cloud_sat_rel
       !! mini-cloud test output
       call output(n, time, nlay)
 
-    case(3)
+    case(3,4)
 
       !! L-T transition dwarf setup from the gamma-mix case.
 
+      !! Example 4 adds CaTiO3 and MgSiO3, with shared Ti and Mg vapour, and follows SiO and Ca
       nsp = 4
+      nvap = 4
+      if (example == 4) then
+        nsp = 6
+        nvap = 6
+      end if
       nlay = 192
       nlev = nlay + 1
 
@@ -361,11 +377,25 @@ program test_mini_cloud_sat_rel
       VMR(:,1) = 0.85_dp
       VMR(:,2) = 0.15_dp
 
-      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nsp), r_c(nsp))
-      sp = (/'TiO2   ', 'Al2O3  ', 'Fe     ', 'Mg2SiO4'/)
-      rho_d = (/4.23_dp, 3.986_dp, 7.874_dp, 3.21_dp/)
-      mol_w_sp = (/79.8658_dp, 101.961_dp, 55.8450_dp, 140.693_dp/)
-      mol_w_v = (/79.8658_dp, 26.98153860_dp, 55.8450_dp, 24.305_dp/)   ! key vapour: TiO2, Al, Fe, Mg
+      allocate(sp(nsp), rho_d(nsp), mol_w_sp(nsp), mol_w_v(nvap), iv(nsp), r_c(nsp))
+      sp(1:4) = (/'TiO2   ', 'Al2O3  ', 'Fe     ', 'Mg2SiO4'/)
+      rho_d(1:4) = (/4.23_dp, 3.986_dp, 7.874_dp, 3.21_dp/)
+      mol_w_sp(1:4) = (/79.8658_dp, 101.961_dp, 55.8450_dp, 140.693_dp/)
+      mol_w_v(1:4) = (/79.8658_dp, 26.98153860_dp, 55.8450_dp, 24.305_dp/)   ! key vapour: TiO2, Al, Fe, Mg
+      if (example == 4) then
+        sp(5:6) = (/'CaTiO3', 'MgSiO3'/)
+        rho_d(5:6) = (/3.98_dp, 3.19_dp/)
+        mol_w_sp(5:6) = (/135.943_dp, 100.389_dp/)
+      end if
+
+      !! Vapours in q_v, and the key vapour of each condensate
+      iv(1:4) = (/1, 2, 3, 4/)
+      if (example == 4) then
+        iv(5:6) = (/1, 4/)
+        allocate(sp_v(nvap), q_v0(nvap))
+        sp_v = (/'TiO2', 'Al  ', 'Fe  ', 'Mg  ', 'SiO ', 'Ca  '/)
+        mol_w_v(5:6) = (/44.085_dp, 40.078_dp/)
+      end if
 
       ! Characteristic particle size (cm)
       r_c(:) = 1.0_dp * 1e-4_dp
@@ -376,7 +406,7 @@ program test_mini_cloud_sat_rel
       ! condensation timescale
       tau_cond = 10.0_dp
 
-      allocate(q_v(nlay,nsp), q_1(nlay,nsp), q0(2*nsp), q(nlay,2*nsp))
+      allocate(q_v(nlay,nvap), q_1(nlay,nsp), q0(nvap+nsp), q(nlay,nvap+nsp))
       allocate(vf(nlay,nsp), q_1_old(nlay,nsp), del(nlay))
 
       q_v(:,:) = 1e-37_dp
@@ -387,6 +417,11 @@ program test_mini_cloud_sat_rel
       q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
       q0(3) = 2.88e-5_dp * mol_w_v(3)/W_H
       q0(4) = 3.63e-5_dp * mol_w_v(4)/W_H
+      if (example == 4) then
+        q0(5) = 3.55e-5_dp * mol_w_v(5)/W_H
+        q0(6) = 2.00e-6_dp * mol_w_v(6)/W_H
+        q_v0(:) = q0(1:nvap)
+      end if
 
       call init_opac_mie_sat_rel(nsp, sp, n_wl, wl, r_c, sigma, dist)
 
@@ -404,37 +439,42 @@ program test_mini_cloud_sat_rel
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1:2*nsp) = q_1(:,:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1:nvap+nsp) = q_1(:,:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         else
           call vert_adv_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         end if
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), 2*nsp, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), nvap+nsp, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_1(:,:) = q(:,nsp+1:2*nsp)
+        q_v(:,:) = q(:,1:nvap)
+        q_1(:,:) = q(:,nvap+1:nvap+nsp)
 
         !$omp parallel do default(shared), private(i,j), schedule(dynamic)
         do i = 1, nlay
-          do j = 1, nsp
-            call mini_cloud_sat_rel(i, t_step, mol_w_sp(j), mol_w_v(j), sp(j), rho_d(j), Tl(i), pl(i), rho(i), &
-              & met, tau_cond, q_v(i,j), q_1(i,j))
-          end do
+          if (example == 4) then
+            call mini_cloud_sat_rel_mult(i, t_step, nsp, mol_w_sp(:), sp(:), sp_v(:), q_v0(:), Tl(i), pl(i), rho(i), &
+              & met, tau_cond, q_v(i,:), q_1(i,:))
+          else
+            do j = 1, nsp
+              call mini_cloud_sat_rel(i, t_step, mol_w_sp(j), mol_w_v(j), sp(j), rho_d(j), Tl(i), pl(i), rho(i), &
+                & met, tau_cond, q_v(i,j), q_1(i,j))
+            end do
+          end if
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1:2*nsp) = q_1(:,:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1:nvap+nsp) = q_1(:,:)
 
-        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), 2*nsp, q(:,:), q0(:))
+        call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz(:), nvap+nsp, q(:,:), q0(:))
 
-        q_v(:,:) = q(:,1:nsp)
-        q_1(:,:) = q(:,nsp+1:2*nsp)
+        q_v(:,:) = q(:,1:nvap)
+        q_1(:,:) = q(:,nvap+1:nvap+nsp)
 
         !$omp parallel do default(shared), private(i,j), schedule(dynamic)
         do i = 1, nlay
@@ -444,19 +484,19 @@ program test_mini_cloud_sat_rel
         end do
         !$omp end parallel do
 
-        q(:,1:nsp) = q_v(:,:)
-        q(:,nsp+1:2*nsp) = q_1(:,:)
+        q(:,1:nvap) = q_v(:,:)
+        q(:,nvap+1:nvap+nsp) = q_1(:,:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
           call vert_adv_csl_mass(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         else
           call vert_adv_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, &
-                            vf(:,:), nsp, q(:,nsp+1:2*nsp))
+                            vf(:,:), nsp, q(:,nvap+1:nvap+nsp))
         end if
 
-        q_v(:,:) = max(q(:,1:nsp), 1e-37_dp)
-        q_1(:,:) = max(q(:,nsp+1:2*nsp), 1e-37_dp)
+        q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
+        q_1(:,:) = max(q(:,nvap+1:nvap+nsp), 1e-37_dp)
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
         do i = 1, nlay
@@ -526,7 +566,7 @@ contains
     end if
 
     do i = 1, nlay
-      write(u1,*) t, time, Tl(i), pl(i), grav, mu(i), VMR(i,:), q_v(i,:), q_1(i,:), vf(i,:)
+      write(u1,*) t, time, Tl(i), pl(i), grav, mu(i), VMR(i,:), q_v(i,iv(:)), q_1(i,:), vf(i,:)
       write(u2,*) t, time, k_ext(i,:), ssa(i,:), g(i,:)
     end do
 

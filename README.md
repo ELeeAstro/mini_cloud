@@ -9,7 +9,7 @@ The code is under active development, expect frequent bug fixes, improvements an
 | Directory | Size distribution | Moments | Condensates | Status |
 |---|---|---|---|---|
 | `src_mini_cloud_2_mono_mix` | monodisperse | 2 | mixed grains | recommended, stable version used for coupling to dynamics |
-| `src_mini_cloud_sat_rel` | prescribed (log-normal or gamma) | 1 | several, independent | simple and fast saturation relaxation |
+| `src_mini_cloud_sat_rel` | prescribed (log-normal or gamma) | 1 | several, can share vapours | simple and fast saturation relaxation |
 | `src_mini_cloud_2_mono` | monodisperse | 2 | single species | research/development |
 | `src_mini_cloud_2_exp` | exponential | 2 | single species | research/development |
 | `src_mini_cloud_2_exp_mix` | exponential | 2 | mixed grains | research/development |
@@ -84,7 +84,7 @@ call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg
 | `VMR(:)`, `sp_bg(:)` | volume mixing ratio and name of each background gas | |
 | `t_step` | time step | s |
 | `sp(nsp)`, `rho_d(nsp)` | name and bulk density of each condensate | -, g cm-3 |
-| `q_v(nsp)` | vapour mass mixing ratio of the key species | g g-1 |
+| `q_v(nsp)` | mass mixing ratio of the key vapour of each species | g g-1 |
 | `q_0` | particle number density / gas number density | |
 | `q_1(nsp)` | condensed mass mixing ratio | g g-1 |
 | `vf` | settling velocity, positive downward | cm s-1 |
@@ -98,6 +98,46 @@ call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg
 - The calls can be made inside an OpenMP loop over layers. Compile all files with the same OpenMP flag.
 - The test cases split each step into half steps of settling and diffusion on either side of the microphysics, see example 3 in `test_main.f90`.
 - For single precision output, apply the 1e-37 minimum again before writing, as transport can leave smaller values. Convert to double precision before multiplying tracers.
+
+### Condensates that share vapours
+
+By default each species has its own key vapour. If species form from the same elements, e.g. Mg2SiO4 and MgSiO3, give the list of vapours so that each element is only counted once:
+
+```fortran
+! q_v(nvap), sp_v(nvap) and q_v0(nvap) are in the same order
+sp_v = (/'TiO2', 'Al  ', 'Fe  ', 'Mg  ', 'SiO ', 'Ca  '/)
+
+call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg, &
+  & nsp, q_v, q_0, q_1, dTdt, sp_v, q_v0)
+```
+
+| Variable | Meaning | Units |
+|---|---|---|
+| `q_v(nvap)` | mass mixing ratio of each vapour | g g-1 |
+| `sp_v(nvap)` | name of each vapour, `character(len=20)` | |
+| `q_v0(nvap)` | undepleted mass mixing ratio of each vapour, e.g. the lower boundary | g g-1 |
+
+The vapours each species needs, with their integer units per formula unit, are set in `cloud_sp` (`vapour_sp` in `sat_rel`). The first is the key vapour:
+
+| Species | Vapours |
+|---|---|
+| CaTiO3 | 1 TiO2, 1 Ca |
+| Mg2SiO4 | 2 Mg, 1 SiO |
+| MgSiO3 | 1 Mg, 1 SiO |
+| Al2O3, Na2S | 2 Al, 2 Na |
+| FeO, FeS, MgO, SiO2, MnS, ZnS | 1 Fe, 1 Fe, 1 Mg, 1 SiO, 1 Mn, 1 Zn |
+| NH4Cl, NH4SH, H2SO4 | 1 HCl, 1 H2S, 1 SO3 |
+| others | the same molecule as the condensate |
+
+- The key vapour of each species must be in `sp_v`. Other vapours that are not in `sp_v` are assumed to be undepleted. H2O, and H2S for the sulphides, are always assumed to be undepleted.
+- Growth uses all the vapours of a species and the scarcest one limits the rate. S is reduced as the second vapour is depleted, e.g. S(Mg2SiO4) by (SiO/SiO_0)^(1/2).
+- Growing species share the collisions of a vapour, weighted by 1 - 1/S. Far above saturation the shares are equal, as in the growth rates of Helling et al. (2008) and Woitke et al. (2020), but no collision is counted twice.
+- All the Ti gas is treated as TiO2, so CaTiO3 uses TiO2 (79.866 g mol-1) as the key vapour, not Ca as in older versions.
+- Use one Mg silicate per run. With the present vapour pressure curves MgSiO3 hardly forms next to Mg2SiO4 (0.3% of its mass or less in the L-T case).
+- The vapour pressures of FeO, FeS, MgO and SiO2 are far too low, so they would take too much of a shared vapour. Do not combine them with Fe, SiO or the silicates yet.
+- Example 4 of the `_mix` schemes and `sat_rel` is the L-T case with CaTiO3, MgSiO3, SiO and Ca added. `tracers.txt` has the key vapour of each species, so shared vapours are repeated. Do not sum these columns.
+
+### Other schemes
 
 The other schemes have similar calls:
 
@@ -128,6 +168,12 @@ call mini_cloud_sat_rel(ilay, t_step, mol_w_sp, mol_w_v, sp, rho_d, T, p, rho, m
 ```
 
 with `mol_w_sp` and `mol_w_v` the molecular weights of the condensate and of the key vapour species [g mol-1], `rho` the gas density [g cm-3], `tau_cond` the relaxation timescale [s] and `q_c` the condensed mass mixing ratio. `mol_w_v` is a new argument, so older host models need to add it.
+
+For species that share vapours, all species are done in one call with `q_v`, `sp_v` and `q_v0` as above:
+
+```fortran
+call mini_cloud_sat_rel_mult(ilay, t_step, nsp, mol_w_sp, sp, sp_v, q_v0, T, p, rho, met, tau_cond, q_v, q_c)
+```
 
 ## Citation
 
