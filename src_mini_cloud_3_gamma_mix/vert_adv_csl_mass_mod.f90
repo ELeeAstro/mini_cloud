@@ -29,25 +29,12 @@ contains
 
   subroutine vert_adv_csl_mass(nlay, nlev, t_end, mu, grav_in, Tl, pl_in, pe_in, vf, nq, q, &
                           mass_out, mass_clipped, courant_max, ierr)
-    !! Conservative semi-Lagrangian transport for downward settling in the
-    !! hydrostatic column-mass coordinate m=(p-p_top)/g.
-    !!
-    !! The cell-integrated conserved quantity is dm*q, where hydrostatic layer
-    !! mass dm=(p_bottom-p_top)/g is calculated directly from pressure edges.
-    !! Arrival-cell faces are traced backwards through a frozen,
-    !! piecewise-linear mass-flux field W=rho*v.  The old tracer mass between
-    !! adjacent departure faces is remapped using a monotonically limited
-    !! linear reconstruction.
-    !!
-    !! The remap uses the travel-time coordinate dtau = dm/W, with the limiter
-    !! acting on the flux W*q.
-    !!
-    !! The top boundary has zero tracer inflow.  Tracer crossing the bottom
-    !! boundary is removed and, when requested, returned in mass_out.
-    !! mass_out and mass_clipped have column-mass units (dm*q).  vf is in
-    !! cm s-1 and positive velocity points downward.  ierr is zero on success,
-    !! a bit mask of CSLM_WARN_* values for recoverable clipping, or a negative
-    !! CSLM_ERR_* value for a fatal input/remapping error.
+    !! Conservative semi-Lagrangian settling in column mass, m = (p - p_top)/g
+    !! Faces traced back through the mass flux W = rho*v, linear in m
+    !! Remap in travel time dtau = dm/W, MC limiter on W*q
+    !! vf [cm s-1], positive downward
+    !! No inflow at the top, outflow at the bottom returned in mass_out [g cm-2]
+    !! ierr: 0 = success, > 0 = CSLM_WARN_* bits (clipping), < 0 = CSLM_ERR_*
     implicit none
 
     integer, intent(in) :: nlay, nlev, nq
@@ -107,7 +94,7 @@ contains
     pe = 10.0_dp * pe_in            ! Pa -> dyn cm-2
     pl = 10.0_dp * pl_in            ! Pa -> dyn cm-2
 
-    ! Downward hydrostatic column-mass coordinate.  dm has units g cm-2.
+    ! Column mass of each layer [g cm-2]
     do i = 1, nlay
       dm(i) = (pe(i+1) - pe(i))/grav
       rho(i) = pl(i)/((R_GAS/mu(i))*Tl(i))

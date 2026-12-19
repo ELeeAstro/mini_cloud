@@ -862,8 +862,7 @@ contains
       !else
       !  p_vap = 6112.1_dp * exp((18.729_dp * TC - TC**2/227.3_dp)/(TC + 257.87_dp))
       !end if
-      ! Murphy & Koop (2005) saturation vapour pressure over ice/liquid.
-      ! Expressions return Pa; convert to dyne cm-2 with pa.
+      ! Murphy & Koop (2005), ice and liquid [Pa]
       if (T <= 273.16_dp) then
         p_vap = exp(9.550426_dp - 5723.265_dp/T + 3.53068_dp*log(T) - 0.00728332_dp*T) * pa
       else if (T < 1048.0_dp) then
@@ -971,84 +970,84 @@ contains
     !! Return latent heat in erg g-1.
     select case(trim(sp))
     case('C')
-      ! Gail & Sedlmayr shifted inverse-temperature carbon fit.
+      ! Gail & Sedlmayr (2013)
       L_heat = R/mol_w * 8.65139e4_dp * (T/(T + 4.80395e-1_dp))**2
     case('TiC')
-      ! Kimura et al. base-10 inverse-temperature TiC fit.
+      ! Kimura et al. (2023)
       L_heat = R/mol_w * 33600.0_dp * log(10.0_dp)
     case('SiC')
-      ! JANAF/NIST polynomial SiC fit in ln(p_vap).
+      ! Elspeth 5 polynomial JANAF-NIST fit
       L_heat = R/mol_w * (9.51431385e4_dp + 1.09809718e-3_dp*T**2 &
         & - 2.0_dp*5.63629542e-7_dp*T**3 + 3.0_dp*6.97886017e-11_dp*T**4)
     case('CaTiO3')
-      ! FastChem Ti over CaTiO3 fit
+      ! Ti over CaTiO3[s] - FastChem 4 fit
       L_heat = R/mol_w * (64690.0_dp + 6392.0_dp*f_Ti/(1.0_dp + f_Ti)) * log(10.0_dp)
     case('TiO2')
-      ! GGChem/NIST polynomial TiO2 fit in ln(p_vap), with total Ti / TiO2 gas ratio
+      ! GGChem 5 polynomial NIST fit, with total Ti gas / TiO2 gas
       L_heat = R/mol_w * (7.70443e4_dp - 2.59140e-3_dp*T**2 &
         & + 2.0_dp*6.02422e-7_dp*T**3 - 3.0_dp*6.86899e-11_dp*T**4 &
         & + 6392.0_dp*f_Ti/(1.0_dp + f_Ti) * log(10.0_dp))
     case('VO')
-      ! NIST polynomial VO fit in ln(p_vap), with total V / VO gas ratio
+      ! NIST 5 param fit, with total V gas / VO gas
       L_heat = R/mol_w * (6.74603e4_dp - 2.78551e-3_dp*T**2 &
         & + 2.0_dp*5.72078e-7_dp*T**3 - 3.0_dp*7.41840e-11_dp*T**4 &
         & + (7354.0_dp*f_V - 5396.0_dp*f_VO2)/(1.0_dp + f_V + f_VO2) * log(10.0_dp))
     case('Al2O3')
-      ! FastChem Al over Al2O3 fit
+      ! Al over Al2O3[s] - FastChem 4 fit
       L_heat = R/mol_w * (40520.0_dp + 26432.0_dp*f_Al)/(1.0_dp + f_Al) * log(10.0_dp)
     case('Fe')
-      ! FastChem Fe fit
+      ! Fe over Fe[s] - FastChem 4 fit
       L_heat = R/mol_w * (21855.0_dp - 5.15e-4_dp*T**2) * log(10.0_dp)
     case('FeS')
-      ! FastChem Fe over FeS fit
+      ! Fe over FeS[s] - FastChem 4 fit
       L_heat = R/mol_w * (25514.0_dp - 9.43e-4_dp*T**2) * log(10.0_dp)
     case('FeO')
-      ! FastChem Fe over FeO fit
+      ! Fe over FeO[s] - FastChem 4 fit
       L_heat = R/mol_w * (23027.0_dp - 6.05e-4_dp*T**2) * log(10.0_dp)
     case('Mg2SiO4')
-      ! FastChem Mg over Mg2SiO4 fit
+      ! Mg over Mg2SiO4[s] - FastChem 4 fit
       L_heat = R/mol_w * (41429.0_dp - 2.50e-4_dp*T**2) * log(10.0_dp)
     case('MgSiO3','MgSiO3_amorph')
-      ! FastChem Mg over MgSiO3 fit
+      ! Mg over MgSiO3[s] - FastChem 4 fit
       L_heat = R/mol_w * (57930.0_dp - 1.26e-3_dp*T**2) * log(10.0_dp)
     case('MgO')
-      ! FastChem Mg over MgO fit
+      ! Mg over MgO[s] - FastChem 4 fit
       L_heat = R/mol_w * 25389.0_dp * log(10.0_dp)
     case('SiO2','SiO2_amorph')
-      ! FastChem SiO over SiO2 fit
+      ! SiO over SiO2[s] - FastChem 4 fit
       L_heat = R/mol_w * 27795.0_dp * log(10.0_dp)
     case('SiO')
-      ! Gail et al. inverse-temperature SiO fit.
+      ! Gail et al. (2013)
       L_heat = R/mol_w * 49520.0_dp
     case('Cr')
-      ! GGChem/NIST polynomial Cr fit in ln(p_vap).
+      ! GGChem 5 polynomial NIST fit
       L_heat = R/mol_w * (4.78455e4_dp - 5.28710e-4_dp*T**2 &
         & - 2.0_dp*6.17347e-8_dp*T**3 + 3.0_dp*2.88469e-12_dp*T**4)
     case('MgS')
-      ! FastChem Mg over MgS fit
+      ! Mg over MgS[s] - FastChem 4 fit
       L_heat = R/mol_w * 23741.0_dp * log(10.0_dp)
     case('MnS')
-      ! FastChem Mn over MnS fit
+      ! Mn over MnS[s] - FastChem 4 fit
       L_heat = R/mol_w * 23625.0_dp * log(10.0_dp)
     case('Na2S')
-      ! Morley base-10 inverse-temperature Na2S fit with metallicity term.
+      ! Morley et al. (2012)
       L_heat = R/mol_w * 13889.0_dp * log(10.0_dp)
     case('ZnS')
-      ! Barin/FastChem Zn over ZnS fit
+      ! Zn over ZnS[s] - Barin (1995) solid data, FastChem 4 gas
       L_heat = R/mol_w * 15803.0_dp * log(10.0_dp)
     case('KCl')
-      ! GGChem/NIST polynomial KCl fit in ln(p_vap).
+      ! GGChem 5 polynomial NIST fit
       L_heat = R/mol_w * (2.69250e4_dp - 2.04903e-3_dp*T**2 &
         & - 2.0_dp*2.83957e-7_dp*T**3 + 3.0_dp*1.82974e-10_dp*T**4)
     case('NaCl')
-      ! GGChem/NIST polynomial NaCl fit in ln(p_vap).
+      ! GGChem 5 polynomial NIST fit
       L_heat = R/mol_w * (2.79146e4_dp - 3.11287e-3_dp*T**2 &
         & + 2.0_dp*5.30965e-7_dp*T**3 - 3.0_dp*2.59584e-12_dp*T**4)
     case('NH4Cl')
-      ! JANAF/FastChem HCl over NH4Cl fit
+      ! HCl over NH4Cl[s] - JANAF equilibrium constant (FastChem 4)
       L_heat = R/mol_w * 9173.0_dp * log(10.0_dp)
     case('H2O')
-      ! Murphy & Koop latent heat: Eq. (5) for ice and Eq. (9) for liquid water.
+      ! Murphy & Koop (2005), eq. 5 (ice) and eq. 9 (liquid)
       if (T <= 273.16_dp) then
         L_heat = (46782.5_dp + 35.8925_dp*T - 0.07414_dp*T**2 &
           & + 541.5_dp*exp(-(T/123.75_dp)**2)) * 1.0e7_dp/mol_w
@@ -1061,31 +1060,31 @@ contains
       L_heat = R/mol_w * (3537.0_dp + 2.0_dp*3.310e4_dp/T &
         & - 3.0_dp*1.742e6_dp/T**2 + 4.0_dp*2.995e7_dp/T**3)
     case('CH4')
-      ! Fray & Schmitt polynomial CH4 fit in inverse powers of T.
+      ! Fray & Schmitt (2009)
       L_heat = R/mol_w * (1.110e3_dp + 2.0_dp*4.341e3_dp/T &
         & - 3.0_dp*1.035e5_dp/T**2 + 4.0_dp*7.910e5_dp/T**3)
     case('NH4SH')
       ! Lewis (1969) equilibrium Kp = exp(34.137 - 10834/T).
       L_heat = R/mol_w * 10834.0_dp
     case('H2S')
-      ! Fray & Schmitt inverse-temperature H2S fit.
+      ! Fray & Schmitt (2009)
       L_heat = R/mol_w * 2.707e3_dp
     case('S2')
-      ! Zahnle piecewise inverse-temperature S2 fit.
+      ! Zahnle et al. (2016)
       if (T < 413.0_dp) then
         L_heat = R/mol_w * 18500.0_dp
       else
         L_heat = R/mol_w * 14000.0_dp
       end if
     case('S8')
-      ! Zahnle piecewise inverse-temperature S8 fit.
+      ! Zahnle et al. (2016)
       if (T < 413.0_dp) then
         L_heat = R/mol_w * 11800.0_dp
       else
         L_heat = R/mol_w * 7510.0_dp
       end if
     case('CO')
-      ! Fray & Schmitt piecewise CO fit in inverse powers of T.
+      ! Fray & Schmitt (2009)
       if (T < 61.55_dp) then
         L_heat = R/mol_w * (7.213e2_dp + 2.0_dp*1.074e4_dp/T &
           & - 3.0_dp*2.341e5_dp/T**2 + 4.0_dp*2.392e6_dp/T**3 &
@@ -1095,7 +1094,7 @@ contains
           & - 3.0_dp*3.939e4_dp/T**2)
       end if
     case('CO2')
-      ! Fray & Schmitt piecewise CO2 fit in inverse powers of T.
+      ! Fray & Schmitt (2009)
       if (T < 194.7_dp) then
         L_heat = R/mol_w * (2.571e3_dp + 2.0_dp*7.781e4_dp/T &
           & - 3.0_dp*4.325e6_dp/T**2 + 4.0_dp*1.207e8_dp/T**3 &
@@ -1104,10 +1103,10 @@ contains
         L_heat = R/mol_w * (4.154e3_dp - 2.0_dp*1.041e5_dp/T)
       end if
     case('H2SO4')
-      ! GGChem/NIST polynomial H2SO4 fit in ln(p_vap).
+      ! GGChem 5 polynomial NIST fit
       L_heat = R/mol_w * (1.01294e4_dp - 8.34848e-3_dp*T**2)
     case('O2')
-      ! Blakley beta-O2 polynomial fit in ln(p_vap).
+      ! Blakley et al. (2024), beta O2
       L_heat = R/mol_w * (1166.2_dp - 0.75587_dp*T + 0.14188_dp*T**2 &
         & - 2.0_dp*1.8665e-3_dp*T**3 + 3.0_dp*7.582e-6_dp*T**4)
     case default

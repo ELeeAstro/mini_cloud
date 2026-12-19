@@ -11,7 +11,7 @@ program test_mini_cloud_2
 
   integer, parameter :: dp = REAL64
   integer, parameter :: ADVECT_IMPLICIT = 1, ADVECT_CSL_MASS = 2
-  ! Exercise pressure-mass CSL by default; select ADVECT_IMPLICIT to compare.
+  !! Settling scheme, ADVECT_CSL_MASS or ADVECT_IMPLICIT
   integer, parameter :: advection_scheme = ADVECT_CSL_MASS
 
   real(dp), parameter :: pi = 4.0_dp * atan(1.0_dp)

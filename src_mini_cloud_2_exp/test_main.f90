@@ -12,7 +12,7 @@ program test_mini_cloud_2
 
   integer, parameter :: dp = REAL64
   integer, parameter :: ADVECT_EXPLICIT = 1, ADVECT_CSL_MASS = 2
-  ! Select ADVECT_EXPLICIT here to retain the previous transport scheme.
+  !! Settling scheme, ADVECT_CSL_MASS or ADVECT_EXPLICIT
   integer, parameter :: advection_scheme = ADVECT_CSL_MASS
 
   real(dp), parameter :: pi = 4.0_dp * atan(1.0_dp)

@@ -3,7 +3,7 @@ module vert_adv_exp_mod
   implicit none
   integer, parameter :: dp = REAL64
 
-  ! Numerics (match Python-translated version)
+  ! Numerics
   real(dp), parameter :: TINY  = 1.0e-30_dp      ! denom guard
   real(dp), parameter :: TINY_SLOPE = 1.0e-300_dp ! Avoid division by zero
   real(dp), parameter :: QMIN  = 1.0e-37_dp      ! positivity floor
@@ -15,17 +15,9 @@ module vert_adv_exp_mod
 contains
 
   subroutine vert_adv_exp(nlay, nlev, t_end, mu, grav_in, Tl, pl_in, pe_in, vf, nq, q)
-    ! Multi-tracer advection with per-tracer velocities vf(nlay,nq).
-    ! Downward/positive flow only (A >= 0). Shared dt for all tracers (min over tracers).
-    !
-    ! Inputs:
-    !   nlay, nlev=nlay+1
-    !   t_end [s]
-    !   mu(nlay) [g/mol], grav_in [m/s^2], Tl(nlay) [K], pl_in(nlay) [Pa], pe_in(nlev) [Pa]
-    !   vf(nlay, nq) [cm/s]  -- tracer-specific settling/advection velocity
-    !   nq: number of tracers
-    ! InOut:
-    !   q(nlay,nq): mixing ratios (cell-avg)
+    !! Explicit settling, MUSCL and SSPRK(3,3), one velocity per tracer
+    !! vf [cm s-1], positive downward, one time step for all tracers
+    !! Units: t_end [s], mu [g mol-1], grav_in [m s-2], Tl [K], pl_in and pe_in [Pa]
     implicit none
     integer, intent(in)            :: nlay, nlev, nq
     real(dp), intent(in)           :: t_end, grav_in
@@ -54,14 +46,14 @@ contains
     grav  = 100.0_dp * grav_in         ! cm/s^2
     T_TOL = 100.0_dp*epsilon(1.0_dp) * max(1.0_dp, abs(t_end))
 
-    ! ---- allocate ----
+    ! Allocate
     allocate(alte(nlev), altm(nlay), dz(nlay), dzm(nlay-1))
     allocate(pl(nlay), pe(nlev), rho(nlay), rho_e(nlev))
     allocate(v_e(nlev,nq), A(nlev,nq))
     allocate(q1(nlay,nq), q2(nlay,nq), rhs(nlay))
     allocate(sigma(nlay), wR_face(nlay), F(nlev))
 
-    ! ---- hydrostatic altitudes (Pa -> dyn/cm^2) ----
+    ! Hydrostatic altitudes
     pl = 10.0_dp * pl_in
     pe = 10.0_dp * pe_in
 
@@ -79,7 +71,7 @@ contains
       dzm(i) = altm(i) - altm(i+1)
     end do
 
-    ! ---- densities at centres and faces ----
+    ! Densities at centres and faces
     rho(:) = pl(:) / ((R_gas / mu(:)) * Tl(:))
     rho_e(1) = rho(1)
     do k = 2, nlay
@@ -87,7 +79,7 @@ contains
     end do
     rho_e(nlev) = rho(nlay)
 
-    ! ---- per-tracer face velocities from vf and face mass fluxes ----
+    ! Face velocities and mass fluxes of each tracer
     do n = 1, nq
       v_e(1,n) = vf(1,n)
       do i = 1, nlay-1
@@ -100,11 +92,11 @@ contains
       end do
     end do
 
-    ! ---- time integration loop (shared dt for all tracers) ----
+    ! Time integration
     t = 0.0_dp
     do while (t < t_end - T_TOL)
 
-      ! CFL restriction: take minimum over all outflow faces and tracers.
+      ! CFL time step, minimum over faces and tracers
       dt_max = t_end - t
       do n = 1, nq
         do k = 2, nlev
@@ -121,7 +113,7 @@ contains
       dt = min(dt_max, remaining)
       if (dt <= 0.0_dp) exit
 
-      ! ===== Stage 1: q1 = q + dt*L(q) for ALL tracers =====
+      ! Stage 1: q1 = q + dt*L(q)
       do n = 1, nq
         call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e(:,n), q(:,n), q_top, &
                                        sigma, wR_face, F, rhs)
@@ -131,7 +123,7 @@ contains
         end do
       end do
 
-      ! ===== Stage 2: q2 = 3/4 q + 1/4 (q1 + dt*L(q1)) =====
+      ! Stage 2: q2 = 3/4 q + 1/4 (q1 + dt*L(q1))
       do n = 1, nq
         call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e(:,n), q1(:,n), q_top, &
                                        sigma, wR_face, F, rhs)
@@ -141,7 +133,7 @@ contains
         end do
       end do
 
-      ! ===== Stage 3: q = 1/3 q + 2/3 (q2 + dt*L(q2)) =====
+      ! Stage 3: q = 1/3 q + 2/3 (q2 + dt*L(q2))
       do n = 1, nq
         call adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e(:,n), q2(:,n), q_top, &
                                        sigma, wR_face, F, rhs)
@@ -154,12 +146,12 @@ contains
       t = t + dt
     end do
 
-    ! ---- cleanup ----
+    ! Deallocate
     deallocate(alte, altm, dz, dzm, pl, pe, rho, rho_e, v_e, A)
     deallocate(q1, q2, rhs, sigma, wR_face, F)
   end subroutine vert_adv_exp
 
-  ! ----- RHS: non-uniform MUSCL (downward flow, v_e >= 0) -----
+  !! MUSCL on a non-uniform grid, downward flow
   ! Reconstruct the column density rho*q
   subroutine adv_rhs_muscl_down_nugrid(nlay, nlev, dz, dzm, rho, rho_e, v_e, q, q_top, &
                                        sigma, wR_face, F, rhs)
@@ -179,11 +171,11 @@ contains
     wR_face(:) = 0.0_dp
     F(:)       = 0.0_dp
 
-    ! column density at cell centres and at the top boundary
+    ! Column density at cell centres and the top boundary
     w(:)  = rho(:)*q(:)
     w_top = rho_e(1)*q_top
 
-    ! interior slopes
+    ! Interior slopes
     do i = 2, nlay-1
       gL = (w(i)   - w(i-1)) / (dzm(i-1) + TINY)
       gR = (w(i+1) - w(i)  ) / (dzm(i)   + TINY)
@@ -191,7 +183,7 @@ contains
       sigma(i) = koren_phi(r) * gR
     end do
 
-    ! top boundary-aware slope
+    ! Slope at the top boundary
     gL_top = (w(1) - w_top) / (0.5_dp*dz(1) + TINY)
     if (nlay > 1) then
       gR  = (w(2) - w(1)) / (dzm(1) + TINY)
@@ -201,13 +193,13 @@ contains
       sigma(1) = gL_top
     end if
 
-    ! lower-face reconstructions
+    ! Values at the lower faces
     do i = 1, nlay-1
       wR_face(i) = w(i) + 0.5_dp*dz(i)*sigma(i)
     end do
     wR_face(nlay) = w(nlay)
 
-    ! Clamp reconstructed interior face states between adjacent cell extrema.
+    ! Limit face values to the range of the neighbouring cells
     do i = 1, nlay-1
       mmax = max(w(i), w(i+1))
       mmin = min(w(i), w(i+1))
@@ -215,13 +207,13 @@ contains
       if (wR_face(i) < mmin) wR_face(i) = mmin
     end do
 
-    ! upwind fluxes for v_e >= 0
+    ! Upwind fluxes
     F(1) = v_e(1) * w_top
     do k = 2, nlev
       F(k) = v_e(k) * wR_face(k-1)
     end do
 
-    ! conservative RHS for q (cell mass rho*dz)
+    ! Conservative RHS for q
     do i = 1, nlay
       rhs(i) = - (F(i+1) - F(i)) / (rho(i)*dz(i) + TINY)
     end do

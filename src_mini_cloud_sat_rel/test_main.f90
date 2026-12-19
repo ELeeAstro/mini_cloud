@@ -12,7 +12,7 @@ program test_mini_cloud_sat_rel
 
   integer, parameter :: dp = REAL64
   integer, parameter :: ADVECT_IMPLICIT = 1, ADVECT_CSL_MASS = 2
-  ! Select ADVECT_IMPLICIT here to retain the previous transport scheme.
+  !! Settling scheme, ADVECT_CSL_MASS or ADVECT_IMPLICIT
   integer, parameter :: advection_scheme = ADVECT_CSL_MASS
 
   real(dp), parameter :: kb = 1.380649e-16_dp ! erg K^-1 - Boltzmann's constant

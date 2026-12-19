@@ -180,7 +180,7 @@ contains
 
       !! Calculate the opacity, albedo and mean cosine angle (asymmetry factor)
       k_ext(l) = (sum_ext * m_c * N_c)/rho
-      alb(l) = min(sum_sca/sum_ext, 0.99_dp)
+      alb(l) = min(sum_sca/sum_ext, 1.0_dp - 1.0e-6_dp)
       gg(l) = max(sum_g/max(sum_sca, 1.0e-300_dp), 0.0_dp)
 
       if (.not. ieee_is_finite(k_ext(l))) k_ext(l) = 0.0_dp

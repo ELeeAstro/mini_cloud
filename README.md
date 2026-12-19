@@ -30,6 +30,26 @@ Al2O3, the silicates and other condensates that form from several gases need a `
 
 [AGENTS.md](AGENTS.md) is a guide for LLM coding agents, with the theory, numerics, coding style and known problems in one place.
 
+## Microphysics
+
+The moment schemes include:
+
+| Process | Treatment |
+|---|---|
+| Nucleation | TiO2 and SiO: non-classical, from the free energies of small clusters (Sindel et al. 2022; SiO clusters from Bromley et al. 2016 and the PhD thesis of Lecoq-Molinos). C, KCl and NaCl: modified classical theory (Gail et al. 2014; Lee et al. 2015a) |
+| Condensation and evaporation | diffusive and free molecular growth joined with Fuchs & Sutugin (1971). With several vapours the scarcest one limits the rate. Kelvin effect to second order, averaged over the size distribution |
+| Seed evaporation | once the mantle has evaporated and S < 1 |
+| Coagulation | Brownian, interpolated between the continuum and free molecular limits (Moran 2022) |
+| Coalescence | gravitational, collision efficiency of Vallee et al. (2018) |
+| Settling | Stokes drag with a slip correction (Jung et al. 2012) and a Reynolds number correction |
+| Latent heat | from the vapour pressure curves, returned as a heating rate by the `_mix` schemes |
+| Opacity | Mie theory (LX-MIE, Kitzmann & Heng 2018), LLL mixing rule for mixed grains |
+
+- Surface tensions are needed for nucleation and the Kelvin effect, most are for the liquid. In the `_mix` schemes a species without one has no Kelvin effect (with a warning), but species 1 must have one. The single species schemes stop without one.
+- SiO hardly nucleates with the cluster data, so SiO seeds give almost no cloud.
+- The sticking coefficient is 1 for every species.
+- The known limits of each process are listed in [AGENTS.md](AGENTS.md).
+
 ## Requirements
 
 - gfortran with OpenMP, and make
@@ -173,7 +193,7 @@ use mini_cloud_opac_mie_mod, only : opac_mie
 call opac_mie(nsp, sp, T, mu, p, q_0, q_1, rho_d, n_wl, wl, k_ext, alb, gg)
 ```
 
-with `wl(n_wl)` the wavelengths [um], `k_ext` the extinction opacity [cm2 per g of gas], `alb` the single scattering albedo and `gg` the asymmetry factor. This uses one particle size. All schemes except `2_mono` have optional arguments at the end:
+with `wl(n_wl)` the wavelengths [um], `k_ext` the extinction opacity [cm2 per g of gas], `alb` the single scattering albedo (at most 1 - 1e-6) and `gg` the asymmetry factor. This uses one particle size. All schemes except `2_mono` have optional arguments at the end:
 
 - `idist_in`: integrate over a size distribution, `dist_exp`, `dist_gamma` or `dist_lognormal`
 - `q_2`: needed for the gamma and log-normal distributions

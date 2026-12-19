@@ -1,6 +1,6 @@
 # AGENTS.md: guide to mini_cloud for LLMs
 
-> It's clear modern science is changing in operation, therefore this md file has been generated to help LLM's operate and alter this code with human guidance. I (Elsie) asked claude to write this md file to help agents with correct operation and expectations
+> It's clear modern science is changing in operation, therefore this md file has been generated to help LLMs operate and alter this code with human guidance. I (Elsie) asked Claude to write this md file to help agents with correct operation and expectations
 
 Read this before running or changing the code. [README.md](README.md) covers building, choosing a scheme, coupling and citations. Where a document and the source disagree, the source is right: say so and fix the document.
 
@@ -87,6 +87,8 @@ r_c = (3*m_c/(4*pi*rho_d))^(1/3)     radius of a particle of mass m_c
 | `eta`, `mfp`, `Kn` | viscosity, mean free path, Knudsen number (`eta_a`, `mfp_a` in `_mix`) |
 | `rho_d`, `rho_d_m` | bulk density of a species, of the mixed grain |
 | `sat`, `p_vap` | supersaturation ratio, saturation vapour pressure [dyne cm-2] |
+| `sig`, `r_kel`, `kel` | surface tension [erg cm-2], Kelvin length [cm], Kelvin factor (`kel1`, `kel2` per moment in the three-moment schemes) |
+| `alp_c` | sticking coefficient for condensation, 1 for every species |
 | `r_seed`, `m_seed` | seed particle, 1 nm radius |
 | `mol_w_sp`, `mol_w_v` | molecular weight of the condensate, of the key vapour |
 | `nvap`, `sp_v`, `q_v0` | number, names and undepleted mass mixing ratios of the vapours in `q_v` |
@@ -132,11 +134,12 @@ J_evap, K_coag and K_coal are negative. `<>` is a number weighted mean, `<>_m` a
 
 | Process | Formula | Routine |
 |---|---|---|
-| Condensation | dm/dt = 4 pi r D (m0/nu) n_v (1 - u) beta(x) for the scarcest vapour, u = 1/S for one vapour, beta from Fuchs & Sutugin (1971), x = diffusive / kinetic rate | `calc_cond`, `fuchs_sutugin` |
+| Condensation | dm/dt = 4 pi r D (m0/nu) n_v (1 - u) beta(x) for the scarcest vapour, u = K/S for one vapour, beta from Fuchs & Sutugin (1971), x = diffusive / kinetic rate | `calc_cond`, `fuchs_sutugin` |
+| Kelvin effect | S is replaced by S/K, K = 1 + r_kel/<r> + (r_kel^2/2)<r^-1>/<r>, the exponential to second order averaged over the distribution, r_kel = 2 sigma V0/(nu_key k T). Not applied to nucleation and seed evaporation | `calc_cond`, `vapour_share` |
 | Several vapours | u is the surface to gas density ratio of the scarcest vapour, from S = 1 at the particle surface | `surf_ratio` |
-| Shared vapour | collisions times (1 - 1/S_j)/sum(1 - 1/S) over the growing condensates that use the vapour | `vapour_share`, `dqdt_mult` |
+| Shared vapour | collisions times (1 - K/S_j)/sum(1 - K/S) over the growing condensates that use the vapour | `vapour_share`, `dqdt_mult` |
 | Evaporation | same, times the volume fraction in `_mix`, and reduced as the mantle runs out | `RHS_mom` |
-| Nucleation | modified classical theory (Gail et al. 2014, Lee et al. 2015a), N_f = 0 for TiO2 and 5 otherwise. SiO: Gail et al. (2013) | `calc_hom_nuc` |
+| Nucleation | TiO2 and SiO: non-classical, J^-1 = sum_N tau_gr(N)/n(N) with n(N) from the cluster Delta_f G (Sindel et al. 2022), times (1 - 1/S). Others: modified classical theory (Gail et al. 2014, Lee et al. 2015a), N_f = 5 | `calc_hom_nuc`, `calc_ncnt` |
 | Seed evaporation | 0.1 s once the mantle is gone and S < 1 | `calc_seed_evap` |
 | Coagulation | Brownian, Moran (2022) interpolation between continuum and free molecular | `calc_coag` |
 | Coalescence | dN/dt = -2 pi r_c^2 dv E N^2 (mono), E from Vallee et al. (2018) with the critical Stokes number of Slinn (1983), E = 1 for Kn > 2 | `calc_coal`, `coal_eff` |
@@ -148,8 +151,10 @@ Details that are easy to break:
 - **Free molecular coagulation** uses sqrt(1/m1 + 1/m2) ~ m1^-1/2 + m2^-1/2 + (sqrt(2) - 2)(m1 m2)^-1/4. It is exact for equal masses, so the mono limit is right.
 - **Speed difference**, dv: 0.5 v_f in mono, from the width of the distribution in the others (`dv_width`). There is one efficiency per moment, at the collision weighted Knudsen number (`Kn_coll`).
 - **Settling for transport** is a numerical average over the distribution, with one velocity per moment. `RHS_mom` uses a cheaper analytic average. They are not meant to be identical.
+- **Kelvin factor** has one value per moment: number weighted for `q_1` (`kel`, `kel1`), mass weighted for `q_2` (`kel2`). The number weighted one also decides growth or evaporation and sets the share weights. A species without a surface tension gets K = 1 and a warning in `_mix`; species 1 in `_mix`, and any species in the single schemes, stops the run without one.
 - **Gamma moments**: `mom(j)` = <(m/m_c)^(j/6)> for j = -4 to 18, with the cut-off at m_seed.
 - **Lognormal moments** are powers of `e72 = exp(lnsig2/72)`.
+- **Non-classical nucleation** needs the monomer density of the molecule: n(N) ~ p_1^N. In `_mix` the TiO2 rate uses the TiO2 share of the Ti gas, n_v/(1 + f_Ti). The cluster tables and `calc_ncnt` are identical in all 8 schemes.
 
 ### Vapour and stoichiometry
 
@@ -172,6 +177,17 @@ Details that are easy to break:
 - `_mix` and sat_rel have the same curves, except NH4SH, where sat_rel has its own routine. The single schemes keep the molecule curves.
 - KCl stays the KCl molecule. Na2S removes the Na below the KCl cloud, so the Cl is HCl and most K is KCl or K2Cl2. Gas only FastChem runs with Na give a KCl condensation temperature that is 30-50 K too low.
 
+### Material data
+
+- `mol_w_sp` in `cloud_sp` agrees with the formula masses to better than 0.01%.
+- `rho_d` is the solid (or liquid) density. Ices in `_mix`: CH4 0.508 (Yarnall & Hudson 2022), CO 0.88 (Luna et al. 2022), CO2 a fit to T (Mangan et al. 2017) with T held to 80-195 K. SiS uses the SiO value, without a source.
+- Latent heats come from the vapour pressure curves (Clausius-Clapeyron, `l_heat_sp`), per formula unit. `tools/latent_heat_from_pvap.py` derives them.
+- Surface tensions (`sig_sp`, `surface_tension` in the single schemes) are used by modified classical nucleation and the Kelvin effect, with a minimum of 10 erg cm-2:
+  - most are for the liquid (Janz 1992, Kaye & Laby, Yaws 2009 via Yu et al. 2021). Solid surface energies are higher, e.g. forsterite 1280 (de Leeuw et al. 2000) against 436 in the code
+  - TiO2 (Sindel et al. 2022), VO (own fit, unpublished) and SiO are fits to cluster data
+  - NH4Cl, NH4SH and Fe2O3 have values without a source
+  - `_mix`: a species without one gets K = 1 and one warning. Single schemes stop
+
 ## 5. Numerics
 
 | Item | Setting |
@@ -182,7 +198,7 @@ Details that are easy to break:
 | Tracer floor | `tracer_floor` and `q2_floor` = 1e-37, so values fit in single precision |
 | No settling below | `q_1` = 2e-37, N = 1e-20 cm-3 or rho_c = 1e-47 g cm-3 |
 | No opacity below | N = 1e-10 cm-3 |
-| Mie limits | size parameter 1000, single scattering albedo 0.99 (not in sat_rel) |
+| Mie limits | size parameter 1000, single scattering albedo 1 - 1e-6 (not in sat_rel) |
 | Failed steps | restart from the last good state, up to 3 times, then a message |
 | Test case splitting | half settling, half diffusion, microphysics, half diffusion, half settling |
 | Settling | `vert_adv_csl_mass`, conservative semi-Lagrangian |
@@ -215,7 +231,9 @@ m_c = max(rho_c_t/N_c, cld(1)%m_seed)
 Knd = Kn/Kn_crit
 ```
 
+- `!!` labels a routine or a step. `!` gives the reference above a fit or value in a `select case`, and units or a short note at the end of a line. No banners (`! ====`, `! ----`).
 - Do not put explanations, derivations, test results, dates, item numbers or the history of a change in the source.
+- Leave the author's own notes (e.g. "Elspeth note", "I think...") as they are.
 - Keep commented-out alternative fits (`p_vap`, surface tension) with their references. They are options, not dead code.
 - British spelling. No one-off helper routines or extra layers of abstraction.
 - **Each directory stands alone.** There is no shared module. If a file or routine appears in several directories, make the same change in all of them and keep the copies identical.
@@ -232,6 +250,16 @@ Identical files, check with `md5`:
 | `common.py`, `plot_paper.py` in `results_*` | all 9 |
 | `mini_cloud_opac_mie_mod` | the four `_mix`; `2_exp`, `3_gamma` and `3_lognormal` |
 
+Identical routines in the main module, compare with a diff of the routine:
+
+| Routines | Same in |
+|---|---|
+| `calc_ncnt`, `coal_eff`, `fuchs_sutugin`, `seed_mantle_weight`, `smootherstep` | all 8 |
+| `calc_hom_nuc`, `calc_seed_evap`, `p_vap_sp`, `eta_a_mix`, `kappa_a_mix`, `l_heat_sp`, `sig_sp`, `surf_ratio`, `vapour_share` | the four `_mix` |
+| `cloud_sp` | the four `_mix`, apart from the scheme name in the messages |
+| `calc_hom_nuc`, `calc_seed_evap`, `p_vap_sp`, `eta_construct`, `slip_A` | the four single schemes |
+| `surface_tension` | the four single schemes, apart from the scheme name in the messages |
+
 ## 7. How to change the code
 
 1. Say what you plan to change and why, with the equation. **Physics changes need approval from the user first.**
@@ -241,7 +269,7 @@ Identical files, check with `md5`:
 5. Update `README.md` and this file if an interface, process or limit changed.
 6. Commit only when asked. Do not push unless asked. Keep code and saved results in separate commits.
 
-To add a species, add it in each place: properties (`cloud_sp`), its vapours (`n_v`, `vap`, `nu`, `mol_w_v`), also in `vapour_sp` of sat_rel, `p_vap_sp`, `l_heat_sp`, surface tension if it nucleates, the n,k table, and sat_rel if needed. The curves are also in `results_*/common.py` (saturation lines in the plots) and `tools/latent_heat_from_pvap.py`.
+To add a species, add it in each place: properties (`cloud_sp`), its vapours (`n_v`, `vap`, `nu`, `mol_w_v`), also in `vapour_sp` of sat_rel, `p_vap_sp`, `l_heat_sp`, surface tension (`sig_sp`, `surface_tension` in the single schemes), the n,k table, and sat_rel if needed. The curves are also in `results_*/common.py` (saturation lines in the plots) and `tools/latent_heat_from_pvap.py`.
 
 ### Tests
 
@@ -263,12 +291,20 @@ Tell the user if their question depends on one of these.
 |---|---|
 | Cloud base | depends on time step and rounding (above) |
 | `3_gamma_mix` | reaches its width limit (nu = 0.01) in part of the L-T column |
-| gamma | nu is found without the cut-off at m_seed, mean mass is 1.4-2.5 times off for very broad distributions |
+| gamma | nu is found without the cut-off at m_seed, the rates see a mean mass 1.0-1.6 (KCl, example 2) to 1.1-9.4 (L-T column, example 3) times m_c |
 | lognormal, exp | lognormal has no cut-off at m_seed, exp has no loss of N by partial evaporation |
-| All 8 | no Kelvin effect, compact spheres only |
+| All 8 | compact spheres only |
+| Kelvin effect | second order in r_kel/r, too small for particles near the seed size (10% low at r_c = 5 nm for r_kel = 3 nm, exp). No loss of N when small particles evaporate. Most surface tensions are for the liquid (see Material data), and FeS, CO, CO2, O2 and the `_amorph` names have none |
+| Sticking coefficient | `alp_c` = 1 for every species. Kiefer et al. (2026) fit 0.05-0.25 at the silicate cloud base. `alp_c` = 0.1 in 2_exp_mix, example 3: column +4%, N above 10 bar x 5.5 |
+| Growth | no latent heating of the particle (Toon et al. 1989). Expected to be small for the refractory species, not checked |
+| Coalescence | E (Vallee et al. 2018) is not checked against the paper. It is lower than Slinn (1983) and Guillot et al. (2014): 0.18, 0.40 and 0.75 at Stk = 2 |
+| Diffusion coefficient | D (Jacobson 2005, eq. 16.17) uses d0 = 2 r0 of the condensate formula unit for every vapour, not the vapour molecule, and leaves out the background gas, (d_v + d_a)/2. Adding d_H2 alone raises D by 1.0 (Fe) to 1.67 (Mg2SiO4). Vapour diameters with sources are needed |
+| Shared vapour | collisions are shared by 1 - K/S, not by use. A condensate limited by another vapour uses only part of its share, and the rest is lost, e.g. SiO between Mg2SiO4 and MgSiO3. Not yet measured |
+| Seed evaporation | fixed 0.1 s. The physical time for a bare 1 nm seed is 1e-5 s to years (TiO2 2200-1200 K, KCl 900-500 K). No effect in the 1D tests, but heated gas in a GCM loses its seeds too fast |
 | FeS | grows only from Fe vapour. The reaction of H2S with solid Fe, which makes FeS below about 650 K at solar, is not included |
 | TiO2, CaTiO3, VO, Al2O3, FeO, FeS, MgO, MgS, SiO2, Mg2SiO4, MgSiO3 | vapour pressures are fits to FastChem with solar C/O (0.59), they are too low for C/O near 1 |
-| TiO2 and KCl | all Ti is treated as TiO2 gas in the nucleation and growth rates, and all K as KCl gas, there is no gas phase chemistry |
+| TiO2 and KCl | all Ti is treated as TiO2 gas in the growth rates, and all K as KCl gas, there is no gas phase chemistry. The TiO2 nucleation rate uses only the TiO2 share |
+| TiO2, SiO nucleation | the cluster tables stop at N = 15 (TiO2) and 20 (SiO). At low S, e.g. the TiO2 cloud base, the critical cluster is larger and the last cluster sets the rate. The SiO clusters are weakly bound, so SiO hardly nucleates and SiO seeds give almost no cloud. |
 | NH4Cl, NH4SH | vapour pressures assume that all N is NH3, less NH3 from mixing makes them condense about 10 K lower per factor of 10 |
 | NH4Cl with KCl | KCl takes up to 57% of the Cl at solar, which is not removed from the HCl vapour. Use Cl - K for the HCl supply (`q0`, `q_v0`) when both are included |
 | Cr | no Cr2O3, which condenses before Cr from about 10x solar |
