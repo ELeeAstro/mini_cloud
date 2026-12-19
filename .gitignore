@@ -52,3 +52,7 @@ __pycache__
 /SETTLING_REMAINING_ISSUES.md
 /HANDOFF.md
 /COMPARISON.md
+
+# Local notes, scripts and comparisons, not for the repository
+/handoff/
+/comparison/
