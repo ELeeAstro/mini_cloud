@@ -34,7 +34,7 @@ module mini_cloud_sat_rel_mod
   !$omp threadprivate(cs, ncond, nvap)
 
   public :: mini_cloud_sat_rel, mini_cloud_sat_rel_mult, mini_cloud_sat_rel_nh4sh, &
-    & dqdt, dqdt_mult, dqdt_nh4sh, latent_heat_sp
+    & dqdt_mult, latent_heat_sp
   private :: p_vap_sp, vapour_sp, surf_ratio
 
 contains
@@ -50,22 +50,8 @@ contains
 
     real(dp), intent(inout) :: q_v, q_c
 
-    real(dp) :: t_now
-
-    integer :: itol, iout, idid
-    real(dp) :: rtol, atol
-
-    integer, parameter :: n = 2
-    integer, parameter :: lwork = 8*n + 21 !8*N+5*NRDENS+21
-    integer, parameter :: liwork = 21
-    real(dp), dimension(lwork) :: work
-    integer, dimension(liwork) :: iwork
-
     !! Work variables
-    real(dp) :: Tl, pl, rho, Rd_v, p_vap, q_s, nu_key, v2c
-    real(dp), dimension(n) :: y
-    integer :: ipar
-    real(dp), dimension(3) :: rpar
+    real(dp) :: Tl, pl, rho, Rd_v, p_vap, q_s, nu_key, v2c, dq
 
     !! Convert inputs to cgs units
     Tl = T_in
@@ -90,41 +76,15 @@ contains
     !! Vapour mass per condensed mass
     v2c = nu_key*mol_w_v/mol_w_sp
 
-    !! Start time integration
-    t_now = 0.0_dp
+    q_v = max(q_v,1e-37_dp)
+    q_c = max(q_c,1e-37_dp)
 
-    !! Parameters for dopri5 Runge-Kutta
-    itol = 0
-    rtol = 1e-3_dp
-    atol = 1e-30_dp
+    !! Exact solution over the time step, evaporation is limited by the condensate
+    dq = (1.0_dp - exp(-t_step/tau_cond)) * min(q_s - q_v, v2c*q_c)
 
-    iout = 0
-
-    !! Set ipar and rpar to send through variables into dopri5 to calculate dqdt
-    ipar = 0
-    rpar(1) = q_s
-    rpar(2) = tau_cond
-    rpar(3) = v2c
-
-    work(:) = 0.0_dp
-    iwork(:) = 0
-
-    !! initial conditions - convert to VMR from MMR
-    y(1) = max(q_v,1e-37_dp)
-    y(2) = max(q_c,1e-37_dp)
-
-    call dopri5(n,dqdt,t_now,y,t_step, &
-      &         rtol,atol,itol, &
-      &         solout,iout, &
-      &         work,lwork,iwork,liwork,rpar,ipar,idid)
-
-    !! Final results, convert back to MMR
-    q_v = max(y(1),1e-37_dp)
-    q_c = max(y(2),1e-37_dp)
-
-    if (idid /= 1) then
-      print*, 'error in dopri5: ', idid
-    end if
+    !! Final results
+    q_v = max(q_v + dq,1e-37_dp)
+    q_c = max(q_c - dq/v2c,1e-37_dp)
 
   end subroutine mini_cloud_sat_rel
 
@@ -258,21 +218,9 @@ contains
     real(dp), intent(in) :: mol_w_nh3, mol_w_h2s, mol_w_nh4sh
     real(dp), intent(inout) :: q_nh3, q_h2s, q_nh4sh
 
-    real(dp) :: t_now
-
-    integer :: itol, iout, idid
-    real(dp) :: rtol, atol
-
-    integer, parameter :: n = 3
-    integer, parameter :: lwork = 8*n + 21
-    integer, parameter :: liwork = 21
-    real(dp), dimension(lwork) :: work
-    integer, dimension(liwork) :: iwork
-
     real(dp) :: Tl, P_bar, Kp, tau_eff
-    real(dp), dimension(n) :: y
-    integer :: ipar
-    real(dp), dimension(2) :: rpar
+    real(dp) :: vmr_nh3, vmr_h2s, vmr_nh4sh
+    real(dp) :: product_eq, discrim, dx_eq, dx
 
     Tl = T_in
     P_bar = (P_in * 10.0_dp)/bar ! Pa -> dyne cm-2 -> bar
@@ -281,79 +229,28 @@ contains
     Kp = exp(34.137_dp - 10834.0_dp/Tl)
     tau_eff = max(tau_cond, 1.0e-30_dp)
 
-    t_now = 0.0_dp
-    itol = 0
-    rtol = 1e-3_dp
-    atol = 1e-30_dp
-    iout = 0
-    ipar = 0
-    rpar(1) = Kp / max(P_bar*P_bar, 1.0e-300_dp)
-    rpar(2) = tau_eff
+    product_eq = Kp / max(P_bar*P_bar, 1.0e-300_dp)
 
-    work(:) = 0.0_dp
-    iwork(:) = 0
+    !! Convert MMR to VMR
+    vmr_nh3 = max(q_nh3, 1.0e-37_dp) * mu_in/mol_w_nh3
+    vmr_h2s = max(q_h2s, 1.0e-37_dp) * mu_in/mol_w_h2s
+    vmr_nh4sh = max(q_nh4sh, 1.0e-37_dp) * mu_in/mol_w_nh4sh
 
-    y(1) = max(q_nh3, 1.0e-37_dp) * mu_in/mol_w_nh3
-    y(2) = max(q_h2s, 1.0e-37_dp) * mu_in/mol_w_h2s
-    y(3) = max(q_nh4sh, 1.0e-37_dp) * mu_in/mol_w_nh4sh
+    !! Signed equilibrium reaction extent. Positive condenses, negative evaporates.
+    discrim = (vmr_nh3 - vmr_h2s)**2 + 4.0_dp*product_eq
+    dx_eq = 0.5_dp * (vmr_nh3 + vmr_h2s - sqrt(discrim))
+    dx_eq = min(dx_eq, vmr_nh3, vmr_h2s)
+    dx_eq = max(dx_eq, -vmr_nh4sh)
 
-    call dopri5(n,dqdt_nh4sh,t_now,y,t_step, &
-      &         rtol,atol,itol, &
-      &         solout,iout, &
-      &         work,lwork,iwork,liwork,rpar,ipar,idid)
+    !! Exact solution over the time step
+    dx = dx_eq * (1.0_dp - exp(-t_step/tau_eff))
 
-    q_nh3 = max(y(1) * mol_w_nh3/mu_in, 1.0e-37_dp)
-    q_h2s = max(y(2) * mol_w_h2s/mu_in, 1.0e-37_dp)
-    q_nh4sh = max(y(3) * mol_w_nh4sh/mu_in, 1.0e-37_dp)
-
-    if (idid /= 1) then
-      print*, 'error in dopri5 NH4SH: ', idid
-    end if
+    !! Final results, convert back to MMR
+    q_nh3 = max((vmr_nh3 - dx) * mol_w_nh3/mu_in, 1.0e-37_dp)
+    q_h2s = max((vmr_h2s - dx) * mol_w_h2s/mu_in, 1.0e-37_dp)
+    q_nh4sh = max((vmr_nh4sh + dx) * mol_w_nh4sh/mu_in, 1.0e-37_dp)
 
   end subroutine mini_cloud_sat_rel_nh4sh
-
-  !! Calculate tracer fluxes
-  subroutine dqdt(n,x,y,f,rpar,ipar)
-    implicit none
-
-    integer, intent(in) :: n
-    integer, intent(in) :: ipar
-
-    real(dp), intent(in) :: x
-    real(dp), dimension(n), intent(inout) :: y
-    real(dp), dimension(3), intent(in) :: rpar
-
-    real(dp), dimension(n), intent(out) :: f
-
-    real(dp) :: q_v, q_c, q_s, tau_cond, v2c
-
-    !! y(1) = q_v
-    !! y(2) = q_c
-    !! rpar(1) = q_s
-    !! rpar(2) = tau_cond
-    !! rpar(3) = v2c
-
-    q_v = max(y(1),1e-37_dp)
-    q_c = max(y(2),1e-37_dp)
-    q_s = rpar(1)
-    tau_cond = rpar(2)
-    v2c = rpar(3)
-
-    if (q_v < q_s) then
-      !! Vapour is undersaturated - adjust vapour by evaporating from q_c
-      f(1) = min(q_s - q_v, v2c*q_c)/tau_cond
-    else if (q_v > q_s) then
-      !! Vapour is supersaturated - adjust vapour by condensing from q_v
-      f(1) = -(q_v - q_s)/tau_cond
-    else
-      !! Do nothing as q_v = q_s
-      f(1) = 0.0_dp
-    end if
-
-    !! RHS of condensate is negative vapour RHS per condensed mass
-    f(2) = -f(1)/v2c
-
-  end subroutine dqdt
 
   !! Calculate tracer fluxes for condensates which can share vapours
   subroutine dqdt_mult(n,x,y,f,rpar,ipar)
@@ -643,46 +540,6 @@ contains
     end select
 
   end subroutine vapour_sp
-
-  !! Calculate NH4SH saturation-adjustment tracer fluxes in VMR units.
-  subroutine dqdt_nh4sh(n,x,y,f,rpar,ipar)
-    implicit none
-
-    integer, intent(in) :: n
-    integer, intent(in) :: ipar
-
-    real(dp), intent(in) :: x
-    real(dp), dimension(n), intent(inout) :: y
-    real(dp), dimension(2), intent(in) :: rpar
-
-    real(dp), dimension(n), intent(out) :: f
-
-    real(dp) :: vmr_nh3, vmr_h2s, vmr_nh4sh
-    real(dp) :: product_eq, tau_cond, discrim, dx_eq
-
-    !! y(1) = NH3 VMR
-    !! y(2) = H2S VMR
-    !! y(3) = NH4SH solid molar mixing ratio
-    !! rpar(1) = Kp/P_bar^2
-    !! rpar(2) = tau_cond
-
-    vmr_nh3 = max(y(1), 1.0e-37_dp)
-    vmr_h2s = max(y(2), 1.0e-37_dp)
-    vmr_nh4sh = max(y(3), 0.0_dp)
-    product_eq = rpar(1)
-    tau_cond = rpar(2)
-
-    !! Signed equilibrium reaction extent. Positive condenses, negative evaporates.
-    discrim = (vmr_nh3 - vmr_h2s)**2 + 4.0_dp*product_eq
-    dx_eq = 0.5_dp * (vmr_nh3 + vmr_h2s - sqrt(discrim))
-    dx_eq = min(dx_eq, vmr_nh3, vmr_h2s)
-    dx_eq = max(dx_eq, -vmr_nh4sh)
-
-    f(1) = -dx_eq/tau_cond
-    f(2) = -dx_eq/tau_cond
-    f(3) =  dx_eq/tau_cond
-
-  end subroutine dqdt_nh4sh
 
   !! Vapour pressure for each species, of the key vapour over the condensate
   !! FastChem 4 fits: Kitzmann et al. (2024), Amarsi & Grevesse (2026) abundances

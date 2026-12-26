@@ -192,7 +192,7 @@ Details that are easy to break:
 
 | Item | Setting |
 |---|---|
-| Solver | DLSODE, `mf = 22` (stiff, internal finite difference Jacobian). sat_rel: dopri5 |
+| Solver | DLSODE, `mf = 22` (stiff, internal finite difference Jacobian). sat_rel: exact solution for one vapour and NH4SH, dopri5 for shared vapours (`mini_cloud_sat_rel_mult`) |
 | Relative tolerance | 1e-3 |
 | Absolute tolerance | 1e-30. `q_1`: 1e-12 of `q_1 + q_v` if larger |
 | Tracer floor | `tracer_floor` and `q2_floor` = 1e-37, so values fit in single precision |
