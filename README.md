@@ -114,6 +114,7 @@ call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg
 - All reals are double precision. `sp` and `sp_bg` are `character(len=20)`.
 - Species 1 provides the nucleation seeds, so it must be one that can nucleate: TiO2, SiO, C, KCl or NaCl.
 - `q_v` is the mass of the key vapour species (e.g. Al for Al2O3, Mg for Mg2SiO4), not of the condensate.
+- `q_0` is relative to the gas number density, so it is not conserved by transport per gas mass if `mu` varies. Transport `q_0*nd_atm/rho` (N per gram of gas) and convert back with the local `nd_atm` and `rho` afterwards, as in the test cases. Convert the boundary value of `q_0` as well, and apply the minimum after converting back. The other tracers are already per gas mass.
 - Keep tracers positive after transport, the test cases use a minimum of 1e-37 (within single precision).
 - The calls can be made inside an OpenMP loop over layers. Compile all files with the same OpenMP flag.
 - The test cases split each step into half steps of settling and diffusion on either side of the microphysics, see example 3 in `test_main.f90`.

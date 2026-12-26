@@ -278,6 +278,9 @@ program test_mini_cloud_3
 
       m_seed = V_seed * rho_d
 
+      !! Lower boundary of the zeroth moment as N/rho
+      q0(2) = q0(2)*nd_atm(nlay)/rho(nlay)
+
       time = 0.0_dp
       n = 0
 
@@ -293,7 +296,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,3) = q_1(:)
         q(:,4) = q_2(:)
 
@@ -308,7 +311,7 @@ program test_mini_cloud_3
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, 4, q(:,:), q0(:))
 
         q_v(:) = q(:,1)
-        q_0(:) = q(:,2)
+        q_0(:) = max(q(:,2)*rho(:)/nd_atm(:),1e-37_dp)
         q_1(:) = q(:,3)
         q_2(:) = q(:,4)
         !! Keep q_2 within the sigma_m bounds after transport
@@ -324,14 +327,14 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,3) = q_1(:)
         q(:,4) = q_2(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, 4, q(:,:), q0(:))
 
         q_v(:) = q(:,1)
-        q_0(:) = q(:,2)
+        q_0(:) = max(q(:,2)*rho(:)/nd_atm(:),1e-37_dp)
         q_1(:) = q(:,3)
         q_2(:) = q(:,4)
         !! Keep q_2 within the sigma_m bounds after transport
@@ -347,7 +350,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,3) = q_1(:)
         q(:,4) = q_2(:)
 
@@ -360,7 +363,7 @@ program test_mini_cloud_3
         end if
 
         q_v(:) = q(:,1)
-        q_0(:) = q(:,2)
+        q_0(:) = q(:,2)*rho(:)/nd_atm(:)
         q_1(:) = q(:,3)
         q_2(:) = q(:,4)
         !! Keep q_2 within the sigma_m bounds after transport

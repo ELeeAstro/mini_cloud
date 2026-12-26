@@ -210,6 +210,9 @@ program test_mini_cloud_3
       q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
       q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
 
+      !! Lower boundary of the zeroth moment as N/rho
+      q0(nvap+1) = q0(nvap+1)*nd_atm(nlay)/rho(nlay)
+
       time = 0.0_dp
       n = 0
 
@@ -230,7 +233,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -245,7 +248,7 @@ program test_mini_cloud_3
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = q(:,nvap+1)
+        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
@@ -262,14 +265,14 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = q(:,nvap+1)
+        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
@@ -289,7 +292,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -302,7 +305,7 @@ program test_mini_cloud_3
         end if
 
         q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
-        q_0(:) = max(q(:,nvap+1), 1e-37_dp)
+        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:), 1e-37_dp)
         q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1), 1e-37_dp)
         q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the distribution limits after transport
@@ -502,6 +505,9 @@ program test_mini_cloud_3
         q_v0(:) = q0(1:nvap)
       end if
 
+      !! Lower boundary of the zeroth moment as N/rho
+      q0(nvap+1) = q0(nvap+1)*nd_atm(nlay)/rho(nlay)
+
       time = 0.0_dp
       n = 0
 
@@ -523,7 +529,7 @@ program test_mini_cloud_3
 
         !! Combine everything q into a single 2D array for advection and diffusion
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -540,7 +546,7 @@ program test_mini_cloud_3
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = q(:,nvap+1)
+        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
@@ -559,14 +565,14 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = q(:,nvap+1)
+        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
@@ -586,7 +592,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -599,7 +605,7 @@ program test_mini_cloud_3
         end if
 
         q_v(:,:) = max(q(:,1:nvap),1e-37_dp)
-        q_0(:) = max(q(:,nvap+1),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
         q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1),1e-37_dp)
         q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the distribution limits after transport

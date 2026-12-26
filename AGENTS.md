@@ -104,6 +104,8 @@ Tracer order in `y`:
 | three-moment | `q_0, q_1(:), q_2, q_v(:)` |
 | test programs, array `q` | `q_v(:), q_0, q_1(:), q_2` |
 
+In the test programs `q_0` is transported as N/rho = `q_0*nd_atm/rho` [g-1], which is conserved when `mu` varies, and converted back afterwards. Its boundary value in `q0` is also N/rho. The microphysics and the output use `q_0`.
+
 **The order in `y` and in the test programs is different.** Check it before using an index. In `_mix`, `q_1` has `nsp` values and `q_v` has `nvap`.
 
 ## 4. Theory
