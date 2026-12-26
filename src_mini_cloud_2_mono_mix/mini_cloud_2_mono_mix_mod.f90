@@ -27,9 +27,12 @@ module mini_cloud_2_mono_mix_mod
   !! Kn limits for the collision efficiency interpolation
   real(dp), parameter :: coal_Kn_lo = 0.5_dp, coal_Kn_hi = 2.0_dp
   !! Absolute tolerance of q_1 relative to q_1 + q_v
-  real(dp), parameter :: atol_q1_rel = 1.0e-12_dp
+  real(dp), parameter :: atol_q1_rel = 1.0e-10_dp
   !! Floor for tracers
   real(dp), parameter :: tracer_floor = 1.0e-37_dp
+  !! Floor and absolute tolerance for q_0 [g-1]
+  real(dp), parameter, public :: q0_floor = 1.0e-14_dp
+  real(dp), parameter :: atol_q0 = 1.0e-7_dp
 
   !! Conversions to dyne
   real(dp), parameter :: bar = 1.0e6_dp ! bar to dyne
@@ -38,7 +41,7 @@ module mini_cloud_2_mono_mix_mod
   real(dp), parameter :: mmHg = 1333.22387415_dp  ! mmHg to dyne
 
   !! Global atmospheric variables
-  real(dp) :: T, mu, nd_atm, rho, p, grav, Rd, cp
+  real(dp) :: T, mu, rho, p, grav, Rd, cp
   real(dp) :: mfp_a, eta_a, nu_a, met, kap_a
 
   real(dp), parameter :: r_seed = 1e-7_dp
@@ -452,7 +455,7 @@ module mini_cloud_2_mono_mix_mod
   !! Warn once for a missing surface tension
   logical :: sig_warn = .true.
 
-  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, cp, Rd, mfp_a, eta_a, kap_a, nu_a, met, cld, ndust, nvap)
+  !$omp threadprivate(T, mu, rho, p, grav, cp, Rd, mfp_a, eta_a, kap_a, nu_a, met, cld, ndust, nvap)
 
   !! Diameter, LJ potential and molecular weight for background gases
   real(dp), parameter :: d_OH = 3.06e-8_dp, LJ_OH = 100.0_dp * kb, molg_OH = 17.00734_dp  ! estimate
@@ -562,9 +565,6 @@ module mini_cloud_2_mono_mix_mod
     !! Change gravity to cgs [cm s-2]
     grav = grav_in * 100.0_dp
 
-    !! Number density [cm-3] of layer
-    nd_atm = p/(kb*T)
-
     !! Mass density of layer
     rho = (p*mu*amu)/(kb * T) ! Mass density [g cm-3]
 
@@ -632,10 +632,12 @@ module mini_cloud_2_mono_mix_mod
 
     !! Limit y values
     y(:) = max(y(:),tracer_floor)
+    y(1) = max(y(1),q0_floor)
 
     !! Absolute tolerance for each tracer
     allocate(atol_v(n_eq))
     atol_v(:) = atol
+    atol_v(1) = atol_q0
     do jj = 1, ndust
       atol_v(1+jj) = max(atol, atol_q1_rel*(y(1+jj) + y(1+ndust+cld(jj)%iv(1))))
     end do
@@ -685,6 +687,7 @@ module mini_cloud_2_mono_mix_mod
 
     !! Limit y values
     y(:) = max(y(:),tracer_floor)
+    y(1) = max(y(1),q0_floor)
 
     !! Give y values to tracers
     q_0 = y(1)
@@ -727,9 +730,10 @@ module mini_cloud_2_mono_mix_mod
 
     !! Limit y values
     y_eval(:) = max(y(:),tracer_floor)
+    y_eval(1) = max(y(1),q0_floor)
 
     !! Convert y to real physical numbers to calculate f
-    N_c = y_eval(1)*nd_atm ! Convert to real number density
+    N_c = y_eval(1)*rho ! Convert to real number density
     rho_c(:) = y_eval(2:2+ndust-1)*rho   ! Convert to real mass density
     rho_v(:) = y_eval(2+ndust:)*rho   ! Convert to real mass density
 
@@ -827,7 +831,7 @@ module mini_cloud_2_mono_mix_mod
     end do
 
     !! Convert f to ratios
-    f(1) = f(1)/nd_atm
+    f(1) = f(1)/rho
     f(2:) = f(2:)/rho
 
   end subroutine RHS_mom

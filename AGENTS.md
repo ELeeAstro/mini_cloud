@@ -69,21 +69,21 @@ cgs inside the modules, SI at the interface for T, p, gravity and cp.
 | Tracer | Definition | Units |
 |---|---|---|
 | `q_v` | mass of vapour / mass of gas, one per vapour | g g-1 |
-| `q_0` | N / n_gas | - |
+| `q_0` | N / gas mass density | g-1 |
 | `q_1` | condensed mass / mass of gas | g g-1 |
 | `q_2` | Z / gas mass density (three-moment schemes) | g |
 
 With N the particle number density [cm-3], rho_c the condensed mass density [g cm-3] and Z the second mass moment density [g2 cm-3]:
 
 ```
-N = q_0*nd_atm    rho_c = q_1*rho    Z = q_2*rho
+N = q_0*rho    rho_c = q_1*rho    Z = q_2*rho
 m_c = rho_c/N                        mean particle mass, at least m_seed
 r_c = (3*m_c/(4*pi*rho_d))^(1/3)     radius of a particle of mass m_c
 ```
 
 | Name | Meaning |
 |---|---|
-| `nd_atm`, `rho`, `mu` | gas number density, mass density, molecular weight |
+| `rho`, `mu` | gas mass density, molecular weight |
 | `eta`, `mfp`, `Kn` | viscosity, mean free path, Knudsen number (`eta_a`, `mfp_a` in `_mix`) |
 | `rho_d`, `rho_d_m` | bulk density of a species, of the mixed grain |
 | `sat`, `p_vap` | supersaturation ratio, saturation vapour pressure [dyne cm-2] |
@@ -104,7 +104,7 @@ Tracer order in `y`:
 | three-moment | `q_0, q_1(:), q_2, q_v(:)` |
 | test programs, array `q` | `q_v(:), q_0, q_1(:), q_2` |
 
-`q_0` is transported as N/rho = `q_0*nd_atm/rho` [g-1], which is conserved when `mu` varies. The boundary value in `q0` is also N/rho. The microphysics and the output use `q_0`.
+All tracers are per gas mass, so they are transported as they are and are conserved when `mu` varies. Do not use N/n_gas.
 
 **The order in `y` and in the test programs is different.** Check it before using an index. In `_mix`, `q_1` has `nsp` values and `q_v` has `nvap`.
 
@@ -196,8 +196,8 @@ Details that are easy to break:
 |---|---|
 | Solver | DLSODE, `mf = 22` (stiff, internal finite difference Jacobian). sat_rel: exact solution, dopri5 for shared vapours |
 | Relative tolerance | 1e-3 |
-| Absolute tolerance | 1e-30. `q_1`: 1e-12 of `q_1 + q_v` if larger |
-| Tracer floor | `tracer_floor` and `q2_floor` = 1e-37, so values fit in single precision |
+| Absolute tolerance | `q_0`: 1e-7 g-1. `q_1`: 1e-10 of `q_1 + q_v`, at least 1e-30. `q_2`: 1e-25. `q_v`: 1e-30 |
+| Tracer floor | `tracer_floor` and `q2_floor` = 1e-37, `q0_floor` = 1e-14 g-1, so values fit in single precision |
 | No settling below | `q_1` = 2e-37, N = 1e-20 cm-3 or rho_c = 1e-47 g cm-3 |
 | No opacity below | N = 1e-10 cm-3 |
 | Mie limits | size parameter 1000, single scattering albedo 1 - 1e-6 (not in sat_rel) |
@@ -210,13 +210,13 @@ Rules:
 
 1. **Never change `y` inside `RHS_mom`.** It is the trial state of the solver. Work on the floored copy `y_eval`.
 2. **Keep the rates smooth.** A switch or a hard limit in `RHS_mom` makes the Jacobian poor and the solver slow. Use `smootherstep` or a taper.
-3. **Do not lower the absolute tolerance to the floor.** It gives the same clouds but makes `3_lognormal_mix` about 2 times slower.
+3. **Do not lower the absolute tolerance to the floor.** It gives the same clouds but makes `3_lognormal_mix` about 2 times slower. Change `atol_q0` and `q0_floor` together, `3_lognormal` can stall with a floor of 1e-37 for `q_0`.
 4. **Conserve mass.** Before the floor is applied, negative condensate is taken back from the vapour. Keep this after the solver loop.
 5. **Keep `q_2` consistent with `q_0` and `q_1`.** Call `reproject_q2` after anything that changes one of them, including transport.
 6. **Thread safety.** Module variables that change per layer must be `threadprivate`. `xsetf` is called once, in a critical section. Compile every file with the same OpenMP flag.
 7. The share uses 1 - 1/S, so it goes to zero smoothly when a condensate reaches saturation. The choice matters: with S - 1 the peak N is about 30% higher in the L-T column (2_exp_mix).
 8. `opac_mie` reads the n,k tables on the first call only. Keep the species and wavelengths the same within a run.
-9. For single precision output, apply the 1e-37 minimum before writing, and convert back to double before multiplying tracers.
+9. For single precision output, apply the floors before writing, and convert back to double before multiplying tracers.
 
 ## 6. Coding style
 

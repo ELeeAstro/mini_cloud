@@ -25,11 +25,16 @@ module mini_cloud_3_lognormal_mod
   !! Kn limits for the collision efficiency interpolation
   real(dp), parameter :: coal_Kn_lo = 0.5_dp, coal_Kn_hi = 2.0_dp
   !! Absolute tolerance of q_1 relative to q_1 + q_v
-  real(dp), parameter :: atol_q1_rel = 1.0e-12_dp
+  real(dp), parameter :: atol_q1_rel = 1.0e-10_dp
   !! Floor for tracers
   real(dp), parameter :: tracer_floor = 1.0e-37_dp
+  !! Floor and absolute tolerance for q_0 [g-1]
+  real(dp), parameter, public :: q0_floor = 1.0e-14_dp
+  real(dp), parameter :: atol_q0 = 1.0e-7_dp
   !! Floor for q_2
   real(dp), parameter, public :: q2_floor = 1.0e-37_dp
+  !! Absolute tolerance for q_2
+  real(dp), parameter :: atol_q2 = 1.0e-25_dp
 
   !! Conversions to dyne
   real(dp), parameter :: bar = 1.0e6_dp ! bar to dyne
@@ -38,7 +43,7 @@ module mini_cloud_3_lognormal_mod
   real(dp), parameter :: mmHg = 1333.22387415_dp  ! mmHg to dyne
 
   !! Global variables
-  real(dp) :: T, mu, nd_atm, rho, p, grav, Rd, Rd_v
+  real(dp) :: T, mu, rho, p, grav, Rd, Rd_v
   real(dp) :: p_vap, vth, sig, D
   real(dp) :: Nf
   logical :: SiO_nuc, TiO2_nuc
@@ -424,7 +429,7 @@ module mini_cloud_3_lognormal_mod
 
   real(dp) :: mfp, eta, nu
 
-  !$omp threadprivate(T, mu, nd_atm, rho, p, grav, Rd, Rd_v)
+  !$omp threadprivate(T, mu, rho, p, grav, Rd, Rd_v)
   !$omp threadprivate(p_vap, vth, sig, D)
   !$omp threadprivate(Nf, SiO_nuc, TiO2_nuc)
   !$omp threadprivate(r0, V0, m0, d0, m_seed)
@@ -518,9 +523,6 @@ module mini_cloud_3_lognormal_mod
     !! Change gravity to cgs [cm s-2]
     grav = grav_in * 100.0_dp
 
-    !! Number density [cm-3] of layer
-    nd_atm = p/(kb*T)
-
     !! Mass density of layer
     rho = (p*mu*amu)/(kb * T) ! Mass density [g cm-3]
 
@@ -604,7 +606,7 @@ module mini_cloud_3_lognormal_mod
     allocate(y(n_eq))
 
     !! Keep q_2 within the distribution limits
-    call reproject_q2(q_0, q_1, q_2, nd_atm, rho)
+    call reproject_q2(q_0, q_1, q_2)
 
     !! Give tracer values to y
     y(1) = q_0
@@ -614,11 +616,14 @@ module mini_cloud_3_lognormal_mod
 
     !! Limit y values
     y(:) = max(y(:),tracer_floor)
+    y(1) = max(y(1),q0_floor)
     y(3) = max(q_2, q2_floor)
 
     !! Absolute tolerance for each tracer
     allocate(atol_v(n_eq))
     atol_v(:) = atol
+    atol_v(1) = atol_q0
+    atol_v(3) = atol_q2
     do jj = 1, 1
       atol_v(1+jj) = max(atol, atol_q1_rel*(y(1+jj) + y(3+jj)))
     end do
@@ -665,6 +670,7 @@ module mini_cloud_3_lognormal_mod
     !! Limit y values
     q_2 = max(y(3), q2_floor)
     y(:) = max(y(:),tracer_floor)
+    y(1) = max(y(1),q0_floor)
 
     !! Give y values to tracers
     q_0 = y(1)
@@ -672,31 +678,30 @@ module mini_cloud_3_lognormal_mod
     q_v = y(4)
 
     !! Keep q_2 within the distribution limits
-    call reproject_q2(q_0, q_1, q_2, nd_atm, rho)
+    call reproject_q2(q_0, q_1, q_2)
 
     deallocate(y, rwork, iwork, d_g, LJ_g, molg_g, eta_g, VMR_bg)
 
   end subroutine mini_cloud_3_lognormal
 
-  subroutine reproject_q2(q_0, q_1, q_2, nd_atm_in, rho_in)
+  subroutine reproject_q2(q_0, q_1, q_2)
     !! Reset q_2 if sigma_m is outside the limits, N*Z/M^2 = exp(ln^2 sigma_m)
     !! q_0 and q_1 are not changed
     implicit none
-    real(dp), intent(in) :: q_0, nd_atm_in, rho_in   ! air number density [cm-3] and mass density [g cm-3]
+    real(dp), intent(in) :: q_0
     real(dp), intent(in) :: q_1
     real(dp), intent(inout) :: q_2
     real(dp), parameter :: q_active = 2.0e-37_dp   ! Minimum q_1 for clouds
-    real(dp) :: q1t, lnsig2, c
+    real(dp) :: q1t, lnsig2
 
     q1t = q_1
-    c = nd_atm_in/rho_in
     if ((q_0 <= 0.0_dp) .or. (q1t <= q_active)) return
 
-    lnsig2 = log(max(q_0 * max(q_2, 1.0e-300_dp) * c / q1t**2, 1.0e-300_dp))
+    lnsig2 = log(max(q_0 * max(q_2, 1.0e-300_dp) / q1t**2, 1.0e-300_dp))
     if (lnsig2 > lnsig2_max) then
-      q_2 = q1t**2 * exp(lnsig2_max) / (q_0 * c)
+      q_2 = q1t**2 * exp(lnsig2_max) / q_0
     else if (lnsig2 < lnsig2_min) then
-      q_2 = q1t**2 * exp(lnsig2_min) / (q_0 * c)
+      q_2 = q1t**2 * exp(lnsig2_min) / q_0
     end if
     q_2 = max(q_2, q2_floor)
 
@@ -732,10 +737,11 @@ module mini_cloud_3_lognormal_mod
 
     !! Limit y values
     y_eval(:) = max(y(:),tracer_floor)
+    y_eval(1) = max(y(1),q0_floor)
     y_eval(3) = max(y(3), q2_floor)
 
     !! Convert y to real physical numbers to calculate f
-    N_c = y_eval(1)*nd_atm ! Convert to real number density
+    N_c = y_eval(1)*rho ! Convert to real number density
     rho_c = y_eval(2)*rho   ! Convert to real mass density
     Z_c = y_eval(3)*rho   ! Convert to real second mass moment density
     rho_v = y_eval(4)*rho   ! Convert to real mass density
@@ -809,7 +815,7 @@ module mini_cloud_3_lognormal_mod
     f(4) = -f(2)
 
     !! Convert f to ratios
-    f(1) = f(1)/nd_atm
+    f(1) = f(1)/rho
     f(2) = f(2)/rho
     f(3) = f(3)/rho
     f(4) = f(4)/rho

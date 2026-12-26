@@ -95,7 +95,6 @@ def load(fname):
   d['p'] = data[:,3]/1e5
   mu = data[:,5]
   p = d['p']*bar
-  nd_atm = p/(kb*d['T'])
   rho = p*mu*amu/(kb*d['T'])
 
   d['q_v'] = data[:,i:i+nsp]
@@ -128,7 +127,7 @@ def load(fname):
   if mix:
     d['dTdt'] = data[:,-1]
 
-  N_c = d['q_0']*nd_atm
+  N_c = d['q_0']*rho
   rho_c = d['q_1']*rho[:,None]
   rho_c_t = np.sum(rho_c, axis=1)
   V_c = np.sum(rho_c/d['rho_d'], axis=1)

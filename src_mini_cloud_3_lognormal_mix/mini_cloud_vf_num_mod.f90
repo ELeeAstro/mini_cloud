@@ -93,7 +93,7 @@ contains
     real(dp), dimension(:), intent(out) :: v_f
 
     integer :: n_bg
-    real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta
+    real(dp) :: T, mu, rho, p, grav, mfp, eta
     real(dp), allocatable, dimension(:) :: VMR_bg
 
     real(dp) :: N_c, lnsig, lnsig2, sig_g
@@ -112,14 +112,13 @@ contains
       return
     end if
 
-    nd_atm = p / (kb * T)
     rho = (p * mu * amu) / (kb * T)
     n_bg = size(bg_VMR_in)
     allocate(VMR_bg(n_bg))
     VMR_bg(:) = bg_VMR_in(:)
 
     !! Zero velocity if little amount of clouds
-    if ((sum(q_1(:)) <= q_active) .or. (q_0*nd_atm <= N_c_min) .or. (sum(q_1(:)*rho) <= rho_c_min)) then
+    if ((sum(q_1(:)) <= q_active) .or. (q_0*rho <= N_c_min) .or. (sum(q_1(:)*rho) <= rho_c_min)) then
       v_f(:) = 0.0_dp
       return
     end if
@@ -135,7 +134,7 @@ contains
 
     m_seed = V_seed * rho_d(1)
 
-    N_c = q_0 * nd_atm
+    N_c = q_0 * rho
     rho_c(:) = q_1(:) * rho
     rho_c_t = sum(rho_c(:))
     Z_c_t = q_2 * rho

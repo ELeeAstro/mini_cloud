@@ -51,7 +51,7 @@ module mini_cloud_vf_mod
     real(dp), intent(out) :: v_f
 
     integer :: n_bg
-    real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta
+    real(dp) :: T, mu, rho, p, grav, mfp, eta
     real(dp), allocatable, dimension(:) :: VMR_bg
     real(dp) :: N_c, rho_c, m_c, r_c, Kn, beta, m_seed, delta_rho
     real(dp), parameter :: N_c_min = 1.0e-20_dp, rho_c_min = 1.0e-47_dp
@@ -60,9 +60,6 @@ module mini_cloud_vf_mod
     !! Find the number density of the atmosphere
     T = T_in             ! Convert temperature to K
     p = P_in * 10.0_dp   ! Convert pascal to dyne cm-2
-
-    !! Number density [cm-3] of layer
-    nd_atm = p/(kb*T)
 
     n_bg = size(bg_VMR_in)
     allocate(VMR_bg(n_bg))
@@ -78,7 +75,7 @@ module mini_cloud_vf_mod
     rho = (p*mu*amu)/(kb * T) ! Mass density [g cm-3]
 
     !! Zero velocity if little amount of clouds
-    if ((q_1 <= q_active) .or. (q_0*nd_atm <= N_c_min) .or. (q_1*rho <= rho_c_min)) then
+    if ((q_1 <= q_active) .or. (q_0*rho <= N_c_min) .or. (q_1*rho <= rho_c_min)) then
       v_f = 0.0_dp
       return
     end if
@@ -94,7 +91,7 @@ module mini_cloud_vf_mod
     !! Seed particle mass
     m_seed = V_seed * rho_d
 
-    N_c = q_0*nd_atm
+    N_c = q_0*rho
     rho_c = q_1*rho
 
     if ((q_1 <= q_active) .or. &

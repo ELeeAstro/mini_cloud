@@ -1,6 +1,6 @@
 program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
-  use mini_cloud_3_lognormal_mix_mod, only : mini_cloud_3_lognormal_mix, reproject_q2, q2_floor
+  use mini_cloud_3_lognormal_mix_mod, only : mini_cloud_3_lognormal_mix, reproject_q2, q2_floor, q0_floor
   use mini_cloud_vf_num_mod, only : mini_cloud_vf
   use mini_cloud_opac_mie_mod, only : opac_mie, dist_lognormal
   use vert_adv_exp_mod, only : vert_adv_exp
@@ -26,7 +26,7 @@ program test_mini_cloud_3
   integer :: nlay, nlev, i, n, u
   character(len=20), allocatable, dimension(:) :: sp
   character(len=20), allocatable, dimension(:) :: sp_bg
-  real(dp), allocatable, dimension(:) :: Tl, pl, mu, Kzz, pe, nd_atm, rho, rho_d, mol_w_sp, mol_w_v, cp, dTdt
+  real(dp), allocatable, dimension(:) :: Tl, pl, mu, Kzz, pe, rho, rho_d, mol_w_sp, mol_w_v, cp, dTdt
   real(dp), allocatable, dimension(:) :: q_0, r_c, m_c, q0, r_c_old, del
   real(dp), allocatable, dimension(:,:) :: VMR, q, q_v, q_1, vf
   real(dp), allocatable, dimension(:) :: q_2
@@ -91,7 +91,7 @@ program test_mini_cloud_3
       wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) + wl_e(1:n_wl))/ 2.0_dp
 
-      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), nd_atm(nlay), rho(nlay), cp(nlay), dTdt(nlay))
+      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), rho(nlay), cp(nlay), dTdt(nlay))
 
       p_top = 3e-3_dp * 1e5_dp
       p_bot = 300.0_dp * 1e5_dp
@@ -142,7 +142,6 @@ program test_mini_cloud_3
       cp(:) = 1.3e4_dp
       dTdt(:) = 0.0_dp
 
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:))
 
       print*, 'i, pl [bar], T[k], Kzz [cm2 s-1]'
@@ -171,12 +170,12 @@ program test_mini_cloud_3
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
       q_v(:,:) = 1e-37_dp
-      q_0(:) = 1e-37_dp
+      q_0(:) = q0_floor
       q_1(:,:) = 1e-37_dp
       q_2(:) = 1e-37_dp
 
       q0(:) = 1e-37_dp
-      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
+      q0(nvap+1) = q0_floor   ! q_0 lower boundary
       q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
       q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
@@ -198,7 +197,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -212,12 +211,12 @@ program test_mini_cloud_3
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
@@ -228,19 +227,19 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
@@ -254,7 +253,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -267,17 +266,17 @@ program test_mini_cloud_3
         end if
 
         q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:), 1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1), 1e-37_dp)
         q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
-          Nc = q_0(i)*nd_atm(i)
+          Nc = q_0(i)*rho(i)
           m_c(i) = max(rho_c_tot/max(Nc, 1.0e-300_dp), m_seed)
           if (rho_c_tot > 1e-30_dp) then
             rho_d_mean = rho_c_tot / sum((q_1(i,:) * rho(i)) / rho_d(:))
@@ -306,7 +305,7 @@ program test_mini_cloud_3
       end do
 
       do i = 1, nlay
-        print*, i, pl(i)/1e5_dp, Tl(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*nd_atm(i)
+        print*, i, pl(i)/1e5_dp, Tl(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*rho(i)
       end do
 
       !! Find the opacity of the final state
@@ -340,7 +339,7 @@ program test_mini_cloud_3
       wl_e = (/0.260_dp, 0.420_dp, 0.610_dp, 0.850_dp, 1.320_dp, 2.020_dp,2.500_dp,3.500_dp,4.400_dp,8.70_dp,20.00_dp,324.68_dp /)
       wl(:) = (wl_e(2:n_wl+1) + wl_e(1:n_wl))/ 2.0_dp
 
-      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), nd_atm(nlay), rho(nlay), cp(nlay), dTdt(nlay))
+      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), rho(nlay), cp(nlay), dTdt(nlay))
 
       p_top = 1e-4_dp * 1e5_dp
       p_bot = 1000.0_dp * 1e5_dp
@@ -367,7 +366,6 @@ program test_mini_cloud_3
         Tl(i) = (3.0_dp/4.0_dp * T_eff**4 * (2.0_dp/3.0_dp + tau))**(1.0_dp/4.0_dp)
       end do
 
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:))
 
       Kzz(:) = 1e8_dp
@@ -410,12 +408,12 @@ program test_mini_cloud_3
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
       q_v(:,:) = 1e-37_dp
-      q_0(:) = 1e-37_dp
+      q_0(:) = q0_floor
       q_1(:,:) = 1e-37_dp
       q_2(:) = 1e-37_dp
 
       q0(:) = 1e-37_dp
-      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
+      q0(nvap+1) = q0_floor   ! q_0 lower boundary
       q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
       q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
@@ -444,7 +442,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -458,12 +456,12 @@ program test_mini_cloud_3
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
@@ -476,19 +474,19 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
@@ -502,7 +500,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -515,17 +513,17 @@ program test_mini_cloud_3
         end if
 
         q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:), 1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1), 1e-37_dp)
         q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the sigma_m bounds after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
-          Nc = q_0(i)*nd_atm(i)
+          Nc = q_0(i)*rho(i)
           m_c(i) = max(rho_c_tot/max(Nc, 1.0e-300_dp), m_seed)
           if (rho_c_tot > 1e-30_dp) then
             rho_d_mean = rho_c_tot / sum((q_1(i,:) * rho(i)) / rho_d(:))
@@ -554,7 +552,7 @@ program test_mini_cloud_3
       end do
 
       do i = 1, nlay
-        print*, i, pl(i)/1e5_dp, Tl(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*nd_atm(i)
+        print*, i, pl(i)/1e5_dp, Tl(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*rho(i)
       end do
 
       !! Find the opacity of the final state

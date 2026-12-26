@@ -79,7 +79,7 @@ contains
     real(dp), dimension(:), intent(out) :: v_f
 
     integer :: n_bg
-    real(dp) :: T, mu, nd_atm, rho, p, grav, mfp, eta
+    real(dp) :: T, mu, rho, p, grav, mfp, eta
     real(dp), allocatable, dimension(:) :: VMR_bg
     real(dp) :: N_c, sig2, nu, lam, Z_c_t
     real(dp) :: m_c, m_seed, rho_c_t, rho_d_m, V_tot
@@ -93,7 +93,6 @@ contains
     grav = grav_in * 100.0_dp
     if (T <= 0.0_dp .or. p <= 0.0_dp .or. mu <= 0.0_dp .or. grav <= 0.0_dp) return
 
-    nd_atm = p/(kb*T)
     rho = (p*mu*amu)/(kb*T)
 
     n_bg = size(bg_VMR_in)
@@ -101,7 +100,7 @@ contains
     VMR_bg(:) = bg_VMR_in(:)
 
     !! Zero velocity if little amount of clouds
-    if ((sum(q_1(:)) <= q_active) .or. (q_0*nd_atm <= N_c_min) .or. (sum(q_1(:)*rho) <= rho_c_min)) then
+    if ((sum(q_1(:)) <= q_active) .or. (q_0*rho <= N_c_min) .or. (sum(q_1(:)*rho) <= rho_c_min)) then
       v_f(:) = 0.0_dp
       return
     end if
@@ -115,7 +114,7 @@ contains
     mfp = (2.0_dp*eta/rho) * sqrt((pi*mu)/(8.0_dp*R_gas*T))
 
     m_seed = V_seed * rho_d(1)
-    N_c = q_0*nd_atm
+    N_c = q_0*rho
     rho_c(:) = q_1(:)*rho
     rho_c_t = sum(rho_c(:))
 

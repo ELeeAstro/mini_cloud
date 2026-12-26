@@ -1,6 +1,6 @@
 program test_mini_cloud_3
   use, intrinsic :: iso_fortran_env ! Requires fortran 2008
-  use mini_cloud_3_gamma_mix_mod, only : mini_cloud_3_gamma_mix, reproject_q2, q2_floor
+  use mini_cloud_3_gamma_mix_mod, only : mini_cloud_3_gamma_mix, reproject_q2, q2_floor, q0_floor
   use mini_cloud_vf_num_mod, only : mini_cloud_vf
   use mini_cloud_opac_mie_mod, only : opac_mie, dist_gamma
   use vert_adv_exp_mod, only : vert_adv_exp
@@ -26,7 +26,7 @@ program test_mini_cloud_3
   integer :: nlay, nlev, i, n, u
   character(len=20), allocatable, dimension(:) :: sp
   character(len=20), allocatable, dimension(:) :: sp_bg
-  real(dp), allocatable, dimension(:) :: Tl, pl, mu, Kzz, pe, nd_atm, rho, rho_d, mol_w_sp, mol_w_v, cp, dTdt
+  real(dp), allocatable, dimension(:) :: Tl, pl, mu, Kzz, pe, rho, rho_d, mol_w_sp, mol_w_v, cp, dTdt
   real(dp), allocatable, dimension(:) :: q_0, q_2, r_c, m_c, q0, r_c_old, del
   real(dp), allocatable, dimension(:,:) :: VMR, q, q_v, q_1, vf
   real(dp) :: grav, met
@@ -92,7 +92,7 @@ program test_mini_cloud_3
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
-      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), nd_atm(nlay), rho(nlay), cp(nlay), dTdt(nlay))
+      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), rho(nlay), cp(nlay), dTdt(nlay))
 
       !! Find pressure level grid - logspaced between p_top and p_bot
       p_top = 3e-3_dp * 1e5_dp
@@ -172,9 +172,6 @@ program test_mini_cloud_3
       !! Assume constant gravity [m s-2]
       grav = (10.0_dp**(4.25_dp))/100.0_dp
 
-      !! Number density [cm-3] of layer
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
-
       !! Mass density of layer
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:)) ! Mass density [g cm-3]
 
@@ -201,12 +198,12 @@ program test_mini_cloud_3
       allocate(r_c(nlay), m_c(nlay), vf(nlay,nsp+2), r_c_old(nlay), del(nlay))
 
       q_v(:,:) = 1e-37_dp
-      q_0(:) = 1e-37_dp
+      q_0(:) = q0_floor
       q_1(:,:) = 1e-37_dp
       q_2(:) = 1e-37_dp
 
       q0(:) = 1e-37_dp
-      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
+      q0(nvap+1) = q0_floor   ! q_0 lower boundary
       q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
       q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
@@ -231,7 +228,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -246,12 +243,12 @@ program test_mini_cloud_3
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
@@ -263,19 +260,19 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
@@ -290,7 +287,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -303,17 +300,17 @@ program test_mini_cloud_3
         end if
 
         q_v(:,:) = max(q(:,1:nvap), 1e-37_dp)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:), 1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1), 1e-37_dp)
         q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         do i = 1, nlay
           rho_c_tot = sum(q_1(i,:))*rho(i)
-          Nc = q_0(i)*nd_atm(i)
+          Nc = q_0(i)*rho(i)
 
           !! Mean mass of particle [g]
           m_c(i) = max(rho_c_tot/max(Nc,1.0e-300_dp),m_seed)
@@ -355,7 +352,7 @@ program test_mini_cloud_3
       print*, del(:)/t_step
 
       do i = 1, nlay
-        print*, i, pl(i)/1e5_dp, Tl(i), Kzz(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*nd_atm(i)
+        print*, i, pl(i)/1e5_dp, Tl(i), Kzz(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*rho(i)
       end do
 
       !! mini-cloud test output
@@ -392,7 +389,7 @@ program test_mini_cloud_3
       wl(:) = (wl_e(2:n_wl+1) +  wl_e(1:n_wl))/ 2.0_dp
 
       !! Allocate all variables, set constant values
-      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), nd_atm(nlay), rho(nlay), cp(nlay), dTdt(nlay))
+      allocate(Tl(nlay), pl(nlay), pe(nlev), mu(nlay), Kzz(nlay), rho(nlay), cp(nlay), dTdt(nlay))
 
       !! Find pressure level grid (pa) - logspaced between p_top and p_bot
       p_top = 1e-4_dp * 1e5_dp
@@ -426,9 +423,6 @@ program test_mini_cloud_3
         Tl(i) = 3.0_dp/4.0_dp * T_eff**4 * (2.0_dp/3.0_dp + tau)
         Tl(i) = Tl(i)**(1.0_dp/4.0_dp)
       end do
-
-      !! Number density [cm-3] of layer
-      nd_atm(:) = (pl(:)*10.0_dp)/(kb*Tl(:))
 
       !! Mass density of layer
       rho(:) = (pl(:)*10.0_dp*mu(:)*amu)/(kb * Tl(:)) ! Mass density [g cm-3]
@@ -483,7 +477,7 @@ program test_mini_cloud_3
 
       !! Set everything to zero first
       q_v(:,:) = 1e-37_dp
-      q_0(:) = 1e-37_dp
+      q_0(:) = q0_floor
       q_2(:) = 1e-37_dp
       do j = 1, nsp
         q_1(:,j) = 1e-37_dp
@@ -492,7 +486,7 @@ program test_mini_cloud_3
       !! Lower mass mixing ratio boundary conditions for vapour + cloud (abundance per H atom from Amarsi & Grevesse 2026)
       !! Assume cloud = zero boundary condition (all evaporated)
       q0(:) = 1e-37_dp
-      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
+      q0(nvap+1) = q0_floor   ! q_0 lower boundary
       q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
       q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
@@ -525,7 +519,7 @@ program test_mini_cloud_3
 
         !! Combine everything q into a single 2D array for advection and diffusion
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -542,12 +536,12 @@ program test_mini_cloud_3
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i), schedule(dynamic)
@@ -561,19 +555,19 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+2, q(:,:), q0(:))
 
         q_v(:,:) = q(:,1:nvap)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = q(:,nvap+2:nvap+nsp+1)
         q_2(:) = q(:,nvap+nsp+2)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         !$omp parallel do default(shared), private(i, vf_tmp), schedule(dynamic)
@@ -588,7 +582,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
+        q(:,nvap+1) = q_0(:)
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -601,12 +595,12 @@ program test_mini_cloud_3
         end if
 
         q_v(:,:) = max(q(:,1:nvap),1e-37_dp)
-        q_0(:) = max(q(:,nvap+1)*rho(:)/nd_atm(:),1e-37_dp)
+        q_0(:) = max(q(:,nvap+1),q0_floor)
         q_1(:,:) = max(q(:,nvap+2:nvap+nsp+1),1e-37_dp)
         q_2(:) = max(q(:,nvap+nsp+2), q2_floor)
         !! Keep q_2 within the distribution limits after transport
         do i = 1, nlay
-          call reproject_q2(q_0(i), q_1(i,:), q_2(i), nd_atm(i), rho(i))
+          call reproject_q2(q_0(i), q_1(i,:), q_2(i))
         end do
 
         do i = 1, nlay
@@ -614,7 +608,7 @@ program test_mini_cloud_3
           rho_c_tot = sum(q_1(i,:))*rho(i)
 
           !! Total number density of clouds
-          Nc = q_0(i)*nd_atm(i)
+          Nc = q_0(i)*rho(i)
 
           !! Mean mass of particle [g]
           m_c(i) = max(rho_c_tot/max(Nc,1.0e-300_dp),m_seed)
@@ -658,7 +652,7 @@ program test_mini_cloud_3
       print*, del(:)/t_step
 
       do i = 1, nlay
-        print*, i, pl(i)/1e5_dp, Tl(i), Kzz(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*nd_atm(i)
+        print*, i, pl(i)/1e5_dp, Tl(i), Kzz(i), q_v(i,:), q_0(i), q_1(i,:), r_c(i), vf(i,1), q_0(i)*rho(i)
       end do
 
       !! mini-cloud test output

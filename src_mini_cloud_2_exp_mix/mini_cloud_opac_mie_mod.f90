@@ -73,7 +73,7 @@ contains
     logical :: single
     real(dp) :: NZ_M2, k_i, sum_ext, sum_sca, sum_g
     real(dp), dimension(n_size) :: r_i, w_i
-    real(dp) :: rho, nd_atm, r_c, m_c, N_c, rho_c_t, rho_d_m, m_seed, V_tot
+    real(dp) :: rho, r_c, m_c, N_c, rho_c_t, rho_d_m, m_seed, V_tot
     real(dp) :: x, q_ext, q_sca, g
     real(dp), dimension(n_dust) :: V_mix, rho_c
     complex(dp) :: e_eff, e_eff0
@@ -86,24 +86,22 @@ contains
       first_call = .False.
     end if
 
-    !! Number density of the atmosphere
-    nd_atm = (P_in * 10.0_dp)/(kb * T_in)
+    !! Mass density of the atmosphere
+    rho = (P_in * 10.0_dp * mu_in * amu)/(kb * T_in)
 
     !! If little number density of dust, set cloud opacity to zero
-    if (q_0*nd_atm < 1e-10_dp) then
+    if (q_0*rho < 1e-10_dp) then
       k_ext(:) = 0.0_dp
       alb(:) = 0.0_dp
       gg(:) = 0.0_dp
       return
     end if
 
-    rho = (P_in * 10.0_dp * mu_in * amu)/(kb * T_in)
-
     !! Seed particle mass (use first rho_d)
     m_seed = V_seed * rho_d(1)
 
     !! Number density of clouds
-    N_c = q_0 * nd_atm
+    N_c = q_0 * rho
 
     !! Mass density of cloud species
     rho_c(:) = q_1(:) * rho

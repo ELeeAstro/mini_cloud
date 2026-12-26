@@ -51,7 +51,7 @@ contains
     real(dp), dimension(n_wl), intent(out) :: k_ext, alb, gg
 
     integer :: l, n
-    real(dp) :: rho, nd_atm, r_c, m_c, N_c, rho_c, m_seed
+    real(dp) :: rho, r_c, m_c, N_c, rho_c, m_seed
     real(dp) :: x, xsec, q_ext, q_sca, q_abs, g
     real(dp), dimension(n_dust) :: b_mix
     complex(dp) :: e_eff, e_eff0
@@ -64,11 +64,11 @@ contains
       first_call = .False.
     end if
 
-    !! Number density of atmosphere (convert P to cgs)
-    nd_atm = (P_in * 10.0_dp)/(kb * T_in)
+    !! Mass density of atmosphere (convert P to cgs)
+    rho = (P_in * 10.0_dp * mu_in * amu)/(kb * T_in)
 
     !! Number density of cloud particle
-    N_c = q_0*nd_atm
+    N_c = q_0*rho
 
     !! If number density is small, the cloud opacity will be near zero
     if (N_c < 1e-10_dp) then
@@ -77,9 +77,6 @@ contains
       gg(:) = 0.0_dp
       return
     end if
-
-    !! Mass density of atmosphere
-    rho = (P_in * 10.0_dp * mu_in * amu)/(kb * T_in)
 
     !! Seed particle mass
     m_seed = V_seed * rho_d

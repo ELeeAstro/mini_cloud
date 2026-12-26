@@ -105,7 +105,7 @@ call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg
 | `t_step` | time step | s |
 | `sp(nsp)`, `rho_d(nsp)` | name and bulk density of each condensate | -, g cm-3 |
 | `q_v(nsp)` | mass mixing ratio of the key vapour of each species | g g-1 |
-| `q_0` | particle number density / gas number density | |
+| `q_0` | particle number density / gas mass density, N/rho | g-1 |
 | `q_1(nsp)` | condensed mass mixing ratio | g g-1 |
 | `vf` | settling velocity, positive downward | cm s-1 |
 | `dTdt` | latent heating rate, to be added by the host model | K s-1 |
@@ -114,11 +114,12 @@ call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg
 - All reals are double precision. `sp` and `sp_bg` are `character(len=20)`.
 - Species 1 provides the nucleation seeds, so it must be one that can nucleate: TiO2, SiO, C, KCl or NaCl.
 - `q_v` is the mass of the key vapour species (e.g. Al for Al2O3, Mg for Mg2SiO4), not of the condensate.
-- Transport `q_0` as N/rho = `q_0*nd_atm/rho`, with `nd_atm` and `rho` the gas number and mass density, and convert back afterwards. `q_0` itself is not conserved if `mu` varies. Convert its boundary value too. The other tracers are already per gas mass.
-- Keep tracers positive after transport, the test cases use a minimum of 1e-37 (within single precision).
+- All tracers are per gas mass, transport them as they are.
+- Older versions used N/n_gas for `q_0`. To convert old restart or output files, divide by `mu*amu`, amu in g.
+- Keep tracers positive after transport, the test cases use a minimum of 1e-14 g-1 for `q_0` and 1e-37 for the others (within single precision).
 - The calls can be made inside an OpenMP loop over layers. Compile all files with the same OpenMP flag.
 - The test cases split each step into half steps of settling and diffusion on either side of the microphysics, see example 3 in `test_main.f90`.
-- For single precision output, apply the 1e-37 minimum again before writing, as transport can leave smaller values. Convert to double precision before multiplying tracers.
+- For single precision output, apply these minimum values again before writing, as transport can leave smaller values. Convert to double precision before multiplying tracers.
 
 ### Condensates that share vapours
 
