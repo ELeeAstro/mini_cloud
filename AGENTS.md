@@ -104,7 +104,7 @@ Tracer order in `y`:
 | three-moment | `q_0, q_1(:), q_2, q_v(:)` |
 | test programs, array `q` | `q_v(:), q_0, q_1(:), q_2` |
 
-In the test programs `q_0` is transported as N/rho = `q_0*nd_atm/rho` [g-1], which is conserved when `mu` varies, and converted back afterwards. Its boundary value in `q0` is also N/rho. The microphysics and the output use `q_0`.
+`q_0` is transported as N/rho = `q_0*nd_atm/rho` [g-1], which is conserved when `mu` varies. The boundary value in `q0` is also N/rho. The microphysics and the output use `q_0`.
 
 **The order in `y` and in the test programs is different.** Check it before using an index. In `_mix`, `q_1` has `nsp` values and `q_v` has `nvap`.
 
@@ -194,7 +194,7 @@ Details that are easy to break:
 
 | Item | Setting |
 |---|---|
-| Solver | DLSODE, `mf = 22` (stiff, internal finite difference Jacobian). sat_rel: exact solution for one vapour and NH4SH, dopri5 for shared vapours (`mini_cloud_sat_rel_mult`) |
+| Solver | DLSODE, `mf = 22` (stiff, internal finite difference Jacobian). sat_rel: exact solution, dopri5 for shared vapours |
 | Relative tolerance | 1e-3 |
 | Absolute tolerance | 1e-30. `q_1`: 1e-12 of `q_1 + q_v` if larger |
 | Tracer floor | `tracer_floor` and `q2_floor` = 1e-37, so values fit in single precision |

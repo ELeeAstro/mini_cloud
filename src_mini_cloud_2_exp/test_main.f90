@@ -267,13 +267,10 @@ program test_mini_cloud_2
       q_1(:) = 1e-37_dp
 
       q0(1) = 1.17e-7_dp * mol_w_sp/W_H
-      q0(2) = 1e-37_dp
+      q0(2) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
       q0(3) = 1e-37_dp
 
       m_seed = V_seed * rho_d
-
-      !! Lower boundary of the zeroth moment as N/rho
-      q0(2) = q0(2)*nd_atm(nlay)/rho(nlay)
 
       time = 0.0_dp
       n = 0
@@ -290,7 +287,7 @@ program test_mini_cloud_2
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,3) = q_1(:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
@@ -315,7 +312,7 @@ program test_mini_cloud_2
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,3) = q_1(:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, 3, q(:,:), q0(:))
@@ -332,7 +329,7 @@ program test_mini_cloud_2
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,3) = q_1(:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then

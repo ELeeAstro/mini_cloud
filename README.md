@@ -114,7 +114,7 @@ call mini_cloud_2_mono_mix(ilay, T, p, grav, mu, met, cp, VMR, t_step, sp, sp_bg
 - All reals are double precision. `sp` and `sp_bg` are `character(len=20)`.
 - Species 1 provides the nucleation seeds, so it must be one that can nucleate: TiO2, SiO, C, KCl or NaCl.
 - `q_v` is the mass of the key vapour species (e.g. Al for Al2O3, Mg for Mg2SiO4), not of the condensate.
-- `q_0` is relative to the gas number density, so it is not conserved by transport per gas mass if `mu` varies. Transport `q_0*nd_atm/rho` (N per gram of gas) and convert back with the local `nd_atm` and `rho` afterwards, as in the test cases. Convert the boundary value of `q_0` as well, and apply the minimum after converting back. The other tracers are already per gas mass.
+- Transport `q_0` as N/rho = `q_0*nd_atm/rho`, with `nd_atm` and `rho` the gas number and mass density, and convert back afterwards. `q_0` itself is not conserved if `mu` varies. Convert its boundary value too. The other tracers are already per gas mass.
 - Keep tracers positive after transport, the test cases use a minimum of 1e-37 (within single precision).
 - The calls can be made inside an OpenMP loop over layers. Compile all files with the same OpenMP flag.
 - The test cases split each step into half steps of settling and diffusion on either side of the microphysics, see example 3 in `test_main.f90`.
@@ -210,7 +210,15 @@ call mini_cloud_sat_rel(ilay, t_step, mol_w_sp, mol_w_v, sp, rho_d, T, p, rho, m
 
 with `mol_w_sp` and `mol_w_v` the molecular weights of the condensate and of the key vapour species [g mol-1], `rho` the gas density [g cm-3], `tau_cond` the relaxation timescale [s] and `q_c` the condensed mass mixing ratio. `mol_w_v` is a new argument, so older host models need to add it.
 
-For species that share vapours, all species are done in one call with `q_v`, `sp_v` and `q_v0` as above:
+NH4SH forms from two vapours, NH3 and H2S, and has its own routine:
+
+```fortran
+call mini_cloud_sat_rel_nh4sh(t_step, T, p, mu, tau_cond, mol_w_nh3, mol_w_h2s, mol_w_nh4sh, q_nh3, q_h2s, q_nh4sh)
+```
+
+Both use the exact solution over the time step.
+
+For species that share vapours, all species are integrated in one call with `q_v`, `sp_v` and `q_v0` as above:
 
 ```fortran
 call mini_cloud_sat_rel_mult(ilay, t_step, nsp, mol_w_sp, sp, sp_v, q_v0, T, p, rho, met, tau_cond, q_v, q_c)

@@ -206,12 +206,10 @@ program test_mini_cloud_3
       q_2(:) = 1e-37_dp
 
       q0(:) = 1e-37_dp
+      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
       q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
       q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
-
-      !! Lower boundary of the zeroth moment as N/rho
-      q0(nvap+1) = q0(nvap+1)*nd_atm(nlay)/rho(nlay)
 
       time = 0.0_dp
       n = 0
@@ -233,7 +231,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -265,7 +263,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -292,7 +290,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -494,6 +492,7 @@ program test_mini_cloud_3
       !! Lower mass mixing ratio boundary conditions for vapour + cloud (abundance per H atom from Amarsi & Grevesse 2026)
       !! Assume cloud = zero boundary condition (all evaporated)
       q0(:) = 1e-37_dp
+      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
       q0(nvap+nsp+2) = q2_floor   ! q_2 lower boundary
       q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
       q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
@@ -504,9 +503,6 @@ program test_mini_cloud_3
         q0(6) = 2.00e-6_dp * mol_w_v(6)/W_H
         q_v0(:) = q0(1:nvap)
       end if
-
-      !! Lower boundary of the zeroth moment as N/rho
-      q0(nvap+1) = q0(nvap+1)*nd_atm(nlay)/rho(nlay)
 
       time = 0.0_dp
       n = 0
@@ -529,7 +525,7 @@ program test_mini_cloud_3
 
         !! Combine everything q into a single 2D array for advection and diffusion
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -565,7 +561,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 
@@ -592,7 +588,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:nvap+nsp+1) = q_1(:,:)
         q(:,nvap+nsp+2) = q_2(:)
 

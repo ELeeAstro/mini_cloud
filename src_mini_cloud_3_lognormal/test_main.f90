@@ -272,14 +272,11 @@ program test_mini_cloud_3
       q_2(:) = 1e-37_dp
 
       q0(1) = 1.17e-7_dp * mol_w_sp/W_H
-      q0(2) = 1e-37_dp
+      q0(2) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
       q0(3) = 1e-37_dp
       q0(4) = q2_floor   ! q_2 lower boundary
 
       m_seed = V_seed * rho_d
-
-      !! Lower boundary of the zeroth moment as N/rho
-      q0(2) = q0(2)*nd_atm(nlay)/rho(nlay)
 
       time = 0.0_dp
       n = 0
@@ -296,7 +293,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,3) = q_1(:)
         q(:,4) = q_2(:)
 
@@ -327,7 +324,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,3) = q_1(:)
         q(:,4) = q_2(:)
 
@@ -350,7 +347,7 @@ program test_mini_cloud_3
         !$omp end parallel do
 
         q(:,1) = q_v(:)
-        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,2) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,3) = q_1(:)
         q(:,4) = q_2(:)
 

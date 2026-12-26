@@ -199,9 +199,7 @@ program test_mini_cloud_2
       q0(1) = 1.17e-7_dp * mol_w_v(1)/W_H
       q0(2) = 3.63e-8_dp * mol_w_v(2)/W_H
       q0(3:) = 1e-37_dp
-
-      !! Lower boundary of the zeroth moment as N/rho
-      q0(nvap+1) = q0(nvap+1)*nd_atm(nlay)/rho(nlay)
+      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
 
       time = 0.0_dp
       n = 0
@@ -221,7 +219,7 @@ program test_mini_cloud_2
 
         !! Combine everything q into a single 2D array for advection and diffusion
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:) = q_1(:,:)
 
         !! Vertical advection (settling tracers)
@@ -247,7 +245,7 @@ program test_mini_cloud_2
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:) = q_1(:,:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+1, q(:,:), q0(:))
@@ -266,7 +264,7 @@ program test_mini_cloud_2
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:) = q_1(:,:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then
@@ -454,6 +452,7 @@ program test_mini_cloud_2
       !! Lower mass mixing ratio boundary conditions for vapour + cloud (abundance per H atom from Amarsi & Grevesse 2026)
       !! Assume cloud = zero boundary condition (all evaporated)
       q0(:) = 1e-37_dp
+      q0(nvap+1) = 1e-37_dp*nd_atm(nlay)/rho(nlay)   ! q_0 lower boundary, N/rho [g-1]
       q0(1) = 9.33e-8_dp * mol_w_v(1)/W_H
       q0(2) = 2.69e-6_dp * mol_w_v(2)/W_H
       q0(3) = 2.88e-5_dp * mol_w_v(3)/W_H
@@ -463,9 +462,6 @@ program test_mini_cloud_2
         q0(6) = 2.00e-6_dp * mol_w_v(6)/W_H
         q_v0(:) = q0(1:nvap)
       end if
-
-      !! Lower boundary of the zeroth moment as N/rho
-      q0(nvap+1) = q0(nvap+1)*nd_atm(nlay)/rho(nlay)
 
       time = 0.0_dp
       n = 0
@@ -486,7 +482,7 @@ program test_mini_cloud_2
 
         !! Combine everything q into a single 2D array for advection and diffusion
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:) = q_1(:,:)
 
         !! Vertical advection (settling tracers)
@@ -514,7 +510,7 @@ program test_mini_cloud_2
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:) = q_1(:,:)
 
         call vert_diff_imp(nlay, nlev, t_step/2.0_dp, mu, grav, Tl, pl, pe, Kzz, nvap+nsp+1, q(:,:), q0(:))
@@ -533,7 +529,7 @@ program test_mini_cloud_2
         !$omp end parallel do
 
         q(:,1:nvap) = q_v(:,:)
-        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho, conserved in transport when mu varies
+        q(:,nvap+1) = q_0(:)*nd_atm(:)/rho(:)   ! N/rho [g-1]
         q(:,nvap+2:) = q_1(:,:)
 
         if (advection_scheme == ADVECT_CSL_MASS) then

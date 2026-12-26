@@ -76,10 +76,11 @@ contains
     !! Vapour mass per condensed mass
     v2c = nu_key*mol_w_v/mol_w_sp
 
+    !! Initial conditions
     q_v = max(q_v,1e-37_dp)
     q_c = max(q_c,1e-37_dp)
 
-    !! Exact solution over the time step, evaporation is limited by the condensate
+    !! Exact solution of dq_v/dt = min(q_s - q_v, v2c*q_c)/tau_cond
     dq = (1.0_dp - exp(-t_step/tau_cond)) * min(q_s - q_v, v2c*q_c)
 
     !! Final results
@@ -227,9 +228,8 @@ contains
 
     !! NH4SH(s) <-> NH3(g) + H2S(g), Kp = P_NH3 * P_H2S [bar^2] - Lewis (1969)
     Kp = exp(34.137_dp - 10834.0_dp/Tl)
-    tau_eff = max(tau_cond, 1.0e-30_dp)
-
     product_eq = Kp / max(P_bar*P_bar, 1.0e-300_dp)
+    tau_eff = max(tau_cond, 1.0e-30_dp)
 
     !! Convert MMR to VMR
     vmr_nh3 = max(q_nh3, 1.0e-37_dp) * mu_in/mol_w_nh3
@@ -242,7 +242,7 @@ contains
     dx_eq = min(dx_eq, vmr_nh3, vmr_h2s)
     dx_eq = max(dx_eq, -vmr_nh4sh)
 
-    !! Exact solution over the time step
+    !! Exact solution, dx_eq decays with tau_eff
     dx = dx_eq * (1.0_dp - exp(-t_step/tau_eff))
 
     !! Final results, convert back to MMR
