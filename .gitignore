@@ -47,12 +47,3 @@ __pycache__
 
 # Built Visual Studio Code Extensions
 *.vsix
-
-# Local engineering review notes
-/SETTLING_REMAINING_ISSUES.md
-/HANDOFF.md
-/COMPARISON.md
-
-# Local notes, scripts and comparisons, not for the repository
-/handoff/
-/comparison/
